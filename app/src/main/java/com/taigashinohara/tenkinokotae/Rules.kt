@@ -199,11 +199,22 @@ object Rules {
         else -> Sunscreen("日焼け止め必須 ＋ 帽子か日傘も", "日差しが強い日")
     }
 
-    // ---------- 気圧（α枠） ----------
+    // ---------- 気圧 ----------
 
     /**
-     * level: 2 急降下 / 1 下がり気味 / 0 少し下がり気味 / -1 出さない。
+     * level: 2 急降下 / 1 下がり気味 / 0 少し下がり気味 / -1 下がりなし。
      * sensitivity: 0 弱い（level2のみ）/ 1 ふつう（level1以上）/ 2 敏感（level0以上）。
+     *
+     * v0.1.43 で気圧はホームの4枚目の答えカードへ格上げされた
+     * （本人の指示「気圧も天気や気温と同じくらいの重要度で」）。
+     * [state] はカードの答えになる短い状態語で、毎日必ず値を持つ
+     * （下がりのない日は、6時間最大上昇が 3.0hPa 以上なら
+     * 「上がり気味」、それ以外は「安定」— 上昇側に既存の閾値は
+     * なかったため、level 1 の低下閾値 3.0 と対称に置いた）。
+     * [note] は体調のひとことで、従来 α枠の表示条件だった
+     * [visible]（感度で決まる）を満たす日だけ値を持つ — 感度の
+     * 効き方は「注意のひとことを出すかどうか」として残る。
+     * [title] / [action] は詳細の「今日の答え」相当の全文で不変。
      */
     data class PressureAdvice(
         val level: Int,
@@ -215,7 +226,11 @@ object Rules {
         val maxRise6h: Double,
         val minPressure: Double,
         /** 6時間幅のペアが実在し、低下量を実際に測れたか。false の時 maxDrop6h は「未測定」であって 0.0 の実測ではない。 */
-        val dropMeasured: Boolean
+        val dropMeasured: Boolean,
+        /** カードの答え（短い状態語）： 急降下／下がり気味／少し下がり気味／上がり気味／安定。 */
+        val state: String,
+        /** 体調のひとこと（カードの補足）。[visible] の日だけ値を持ち、それ以外は空。 */
+        val note: String
     )
 
     fun pressure(day: DayForecast, sensitivity: Int): PressureAdvice {
@@ -259,9 +274,23 @@ object Rules {
             dropEndHour <= 17 -> "午後から下がっていく"
             else -> "夜にかけて下がっていく"
         }
+        val isVisible = visible && level >= 0
+        val state = when {
+            level >= 2 -> "急降下"
+            level == 1 -> "下がり気味"
+            level == 0 -> "少し下がり気味"
+            maxRise >= 3.0 -> "上がり気味"
+            else -> "安定"
+        }
+        val note = when {
+            !isVisible -> ""
+            level >= 2 -> "頭痛・だるさが出やすいかも"
+            level == 1 -> "頭が重くなりやすいかも"
+            else -> action // level 0: 「敏感な人は無理のない範囲で」
+        }
         return PressureAdvice(
-            level, visible && level >= 0, title, action, timing,
-            maxDrop, maxRise, minP, measured
+            level, isVisible, title, action, timing,
+            maxDrop, maxRise, minP, measured, state, note
         )
     }
 

@@ -31,6 +31,10 @@ enum class IconKind {
     UMBRELLA_OPEN, UMBRELLA_FOLDED, UMBRELLA_NONE,
     BOTTLE, BOTTLE_SLASH, BOTTLE_SUN, BOTTLE_SHADE,
     PRESSURE_STEEP, PRESSURE_FALL, PRESSURE_SLIGHT,
+    // v0.1.43: pressure became a full answer card shown every day,
+    // so the family grows the two states the falling arrows cannot
+    // say — rising, and steady (wave + a level arrow).
+    PRESSURE_RISE, PRESSURE_STABLE,
     MOON, SUN, PIN, THERMOMETER, ARROW_UP, ARROW_DOWN,
     // v0.1.37: the floating tab bar's three marks (the concept-A
     // mock leads each tab with a picture, like the rest of the app).
@@ -333,6 +337,16 @@ object Icons {
             }
             IconKind.PRESSURE_SLIGHT -> {
                 pressureArrow(6f, 6.5f, 15.5f, 11f)
+                pressureWave()
+            }
+            IconKind.PRESSURE_RISE -> {
+                // The falling family's mirror: same span, climbing.
+                pressureArrow(6f, 12.5f, 15.5f, 5f)
+                pressureWave()
+            }
+            IconKind.PRESSURE_STABLE -> {
+                // A level arrow over the wave: moving sideways.
+                pressureArrow(5f, 8f, 19f, 8f)
                 pressureWave()
             }
             IconKind.MOON -> {
