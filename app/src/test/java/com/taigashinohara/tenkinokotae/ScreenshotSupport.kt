@@ -114,6 +114,28 @@ object ScreenshotSupport {
     )
 
     /**
+     * The longest-text day (v0.1.44): every answer card carries its
+     * longest pattern at once, for the card-fit tests.
+     * - clothing rank 3 (daytime apparent average ≈ 16.0): the chip
+     *   「トレーナー／薄手ニット＋ライトアウター」, the longest
+     *   answer Rules can emit (19 chars);
+     * - UV 9.2: the sunscreen chip 「必須＋帽子か日傘も」;
+     * - pressure in free fall (1030 -> 1004.7, a 6.6 hPa drop over
+     *   every 6 h window): Rules level 2 — the state 「急降下」,
+     *   the longest note 「頭痛・だるさが出やすいかも」, and the
+     *   top advice line 「気圧が急降下。頭痛・だるさが出やすいかも」.
+     * The day-night gap is 6.0 (< 7), so no gap note joins the
+     * conclusion block; the top pressure line stands alone there.
+     */
+    fun longestCacheJson(): String = weatherCacheJson(
+        code = 0, prob = 0, prec = 0.0,
+        base = 13.0, amp = 3.0, uvPeak = 9.2,
+        dailyMax = listOf(17.0, 18.0, 17.0), dailyMin = listOf(10.0, 11.0, 10.0),
+        dailyUv = listOf(8.5, 9.2, 8.5),
+        pressure = { h -> 1030.0 - h * 1.1 }
+    )
+
+    /**
      * The shared fixture builder behind the weather caches: one
      * weather code all day, a sine temperature bell peaking around
      * 14:00, sunrise 06:00 / sunset 18:10 on all three days.
@@ -288,6 +310,8 @@ object ScreenshotSupport {
     fun seedSnowCache(context: Context) = seedCache(context, snowCacheJson())
 
     fun seedFallingCache(context: Context) = seedCache(context, fallingCacheJson())
+
+    fun seedLongestCache(context: Context) = seedCache(context, longestCacheJson())
 
     private fun seedCache(context: Context, json: String) {
         val prefs = context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)

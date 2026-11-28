@@ -1656,7 +1656,7 @@ class MainActivity : Activity() {
 
     /** The top pressure advice line's text size / line height. */
     private val PRESSURE_LINE_SIZE_SP = 16f
-    private val PRESSURE_LINE_HEIGHT_DP = 22f
+    private val PRESSURE_LINE_HEIGHT_DP = 20f
 
     /** The device font scale (1.0 = the system default size). */
     private fun fontScale(): Float {
@@ -2026,7 +2026,12 @@ class MainActivity : Activity() {
      *   tab bar on rank-3 clothing days);
      * - the gap note when present: 8dp padding + its 26dp line;
      * - the top pressure advice line when present (v0.1.44): 8dp
-     *   padding + [pressureLineCount] × its 22dp line height;
+     *   padding + [pressureLineCount] × its 20dp line height + the
+     *   line's font padding (0.4em of its 16sp through the font
+     *   scale — the TextView's includeFontPadding adds the font's
+     *   top / bottom extents beyond the set line height, and the
+     *   first recording showed the stack half a small line over
+     *   without it);
      * - the answer cards (v0.1.37; a 2x2 grid since v0.1.43): two
      *   rows of [answerCardHeightDp] with an 8dp gap between them;
      * - the small lines: 10dp top padding + [smallLineCount] × their
@@ -2051,13 +2056,24 @@ class MainActivity : Activity() {
         val renderedLines = fit.lines.sumOf { line -> 1 + line.count { it == '\n' } }
         h += 10f + renderedLines * (fit.sizeSp * 1.22f).toInt()
         if (hasGapNote) h += 34f
-        if (pressureLineCount > 0) h += 8f + pressureLineCount * PRESSURE_LINE_HEIGHT_DP
+        if (pressureLineCount > 0) h += 8f +
+            pressureLineCount * PRESSURE_LINE_HEIGHT_DP +
+            PRESSURE_LINE_SIZE_SP * fontScale() * 0.4f
         h += 2 * answerCardHeightDp(
             chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
         ) + 8
         val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
         h += 10 + smallLineCount * smallLineDp +
             (smallLineCount - 1).coerceAtLeast(0) * 5
+        // The sky-direct texts (header, conclusion, gap note, the
+        // small lines) carry font padding the flat terms above were
+        // calibrated with at the default font scale; past it, that
+        // padding grows with the scale while the set line heights
+        // do not. One aggregate growth term, zero at font scale 1.0
+        // (so every default-scale budget is unchanged), calibrated
+        // on the longest-text fixture at font scale 1.3, whose stack
+        // measured 23dp over (v0.1.44).
+        h += (fontScale() - 1f).coerceAtLeast(0f) * 84f
         return h
     }
 
