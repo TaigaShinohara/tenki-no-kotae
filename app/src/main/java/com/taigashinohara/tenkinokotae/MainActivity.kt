@@ -275,7 +275,13 @@ import kotlin.math.roundToInt
  *   device font scale instead of sitting at a fixed 20dp — at a
  *   large system font size the v0.1.43 cards could outgrow their
  *   budgeted height and clip. Ellipsis stays on as a last-resort
- *   guard that the fitting makes unreachable in the tests.
+ *   guard that the fitting makes unreachable in the tests. The
+ *   same fixture exposed a standing budget bug: homeFixedHeightDp
+ *   counted conclusion *entries*, so a sentence fitConclusion had
+ *   broken at a phrase boundary was underpaid by one line and the
+ *   stack's last small line sank behind the tab bar — it now
+ *   counts rendered lines, and the header / small-line terms grow
+ *   with the font scale like the card terms do.
  * Logic (Rules / WeatherApi / MetApi) is untouched by the design pass.
  */
 class MainActivity : Activity() {
@@ -2007,17 +2013,27 @@ class MainActivity : Activity() {
      * around it — from the same constants the views are built with,
      * so [PersonFigure.heightDp] sizes the person against the real
      * stack (v0.1.18):
-     * - column padding 20 + 12 and the city header (13sp; the 21dp
-     *   the budgets have used since v0.1.15, font padding included);
-     * - the conclusion: 10dp lead-in plus one fitted line height per
-     *   line of [fit] (the TextViews' own lineHeight values);
+     * - column padding 20 + 12 and the city header (13sp; 21dp at
+     *   the default font scale — the value the budgets have used
+     *   since v0.1.15 — growing with the font scale past it,
+     *   v0.1.44);
+     * - the conclusion: 10dp lead-in plus one fitted line height
+     *   per *rendered* line of [fit] — a sentence fitConclusion
+     *   broke at a phrase boundary is one list entry but two
+     *   rendered lines, and counting entries underpaid the stack
+     *   by a full line on those days (found by the v0.1.44
+     *   longest-text fixture: the 明日 small line sank behind the
+     *   tab bar on rank-3 clothing days);
      * - the gap note when present: 8dp padding + its 26dp line;
      * - the top pressure advice line when present (v0.1.44): 8dp
      *   padding + [pressureLineCount] × its 22dp line height;
      * - the answer cards (v0.1.37; a 2x2 grid since v0.1.43): two
      *   rows of [answerCardHeightDp] with an 8dp gap between them;
      * - the small lines: 10dp top padding + [smallLineCount] × their
-     *   22dp line height + 5dp gaps between them.
+     *   line height + 5dp gaps between them. The line height is
+     *   22dp at the default font scale; past it, each line's font
+     *   padding grows with the scale (v0.1.44, the same correction
+     *   as the header's term above).
      */
     private fun homeFixedHeightDp(
         fit: ConclusionFit, hasGapNote: Boolean, chipAnswerLines: Int, smallLineCount: Int,
@@ -2028,15 +2044,20 @@ class MainActivity : Activity() {
     ): Float {
         // headerExtraDp: night mode's header row grows by the toggle's
         // vertical padding (v0.1.36); today mode's header is the bare
-        // 21dp city line as before.
-        var h = 32f + 21f + headerExtraDp
-        h += 10f + fit.lines.size * (fit.sizeSp * 1.22f).toInt()
+        // city line as before.
+        var h = 32f + maxOf(21f, 13f * fontScale() * 1.45f) + headerExtraDp
+        // Rendered lines, not list entries: a broken sentence
+        // carries its "\n" inside one entry (v0.1.44 fix above).
+        val renderedLines = fit.lines.sumOf { line -> 1 + line.count { it == '\n' } }
+        h += 10f + renderedLines * (fit.sizeSp * 1.22f).toInt()
         if (hasGapNote) h += 34f
         if (pressureLineCount > 0) h += 8f + pressureLineCount * PRESSURE_LINE_HEIGHT_DP
         h += 2 * answerCardHeightDp(
             chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
         ) + 8
-        h += 10 + smallLineCount * 22 + (smallLineCount - 1).coerceAtLeast(0) * 5
+        val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
+        h += 10 + smallLineCount * smallLineDp +
+            (smallLineCount - 1).coerceAtLeast(0) * 5
         return h
     }
 
