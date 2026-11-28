@@ -260,6 +260,22 @@ import kotlin.math.roundToInt
  *   PRESSURE_STABLE. The grid's second row is paid for by the
  *   person's variable height, per the budget in
  *   homeFixedHeightDp.
+ * - v0.1.44 (pressure advice also at the top; card text always
+ *   fits, docs/FEATURE_v0.1.44.md): two follow-ups from the user.
+ *   (1) 「画面上部にも気圧のアドバイスをして」 — on the days the
+ *   pressure card carries its 体調のひとこと, the conclusion block
+ *   also gains an icon-led advice line in the sentence form (the
+ *   α-line's wording, Rules' title), under the gap note. Quiet
+ *   days gain nothing at the top; the line's wrapped height joins
+ *   homeFixedHeightDp like every other fixed part. (2) The card
+ *   texts are now fitted by measurement (fitAnswerTextSize /
+ *   fitNoteTextSize): one shared answer size, shrunk from 15sp
+ *   toward a 12sp floor until every answer wraps to two lines,
+ *   and the card line heights scale with the fitted size and the
+ *   device font scale instead of sitting at a fixed 20dp — at a
+ *   large system font size the v0.1.43 cards could outgrow their
+ *   budgeted height and clip. Ellipsis stays on as a last-resort
+ *   guard that the fitting makes unreachable in the tests.
  * Logic (Rules / WeatherApi / MetApi) is untouched by the design pass.
  */
 class MainActivity : Activity() {
@@ -1615,6 +1631,51 @@ class MainActivity : Activity() {
         tv.setShadowLayer(dp(8).toFloat(), 0f, 0f, c)
     }
 
+    // ---------- 答えカードの文字サイズ (v0.1.44) ----------
+    //
+    // The card answer / note sizes are fitted per day by measurement
+    // (fitAnswerTextSize / fitNoteTextSize below, with the height
+    // budget): the design sizes are the maxima, the floors keep the
+    // text readable when a large device font scale (or the longest
+    // answers) force a shrink. One fitted size is shared by all
+    // four cards, so the grid never mixes sizes.
+
+    /** The answer's design size (sp) and its shrink floor. */
+    private val ANSWER_SIZE_MAX_SP = 15f
+    private val ANSWER_SIZE_MIN_SP = 12f
+
+    /** The pressure note's design size (sp) and its shrink floor. */
+    private val NOTE_SIZE_MAX_SP = 12f
+    private val NOTE_SIZE_MIN_SP = 10.5f
+
+    /** The top pressure advice line's text size / line height. */
+    private val PRESSURE_LINE_SIZE_SP = 16f
+    private val PRESSURE_LINE_HEIGHT_DP = 22f
+
+    /** The device font scale (1.0 = the system default size). */
+    private fun fontScale(): Float {
+        val dm = resources.displayMetrics
+        return if (dm.density > 0f) dm.scaledDensity / dm.density else 1f
+    }
+
+    /**
+     * Line height (dp) for card text set at [sizeSp]: the size
+     * carried through the device font scale, times the shared
+     * leading ratio (1.33 — the v0.1.43 constants 20dp at 15sp and
+     * 16dp at 12sp are this ratio at font scale 1.0). Until
+     * v0.1.43 the line heights were fixed dp, so at a larger font
+     * scale the glyphs outgrew the lines the budget had paid for
+     * and the card's lower lines could clip against the fixed card
+     * height — the user's real-device report behind v0.1.44.
+     */
+    private fun cardLineHeightDp(sizeSp: Float): Float =
+        sizeSp * fontScale() * 1.33f
+
+    /** [cardLineHeightDp] in px, for TextView.setLineHeight. */
+    private fun lineHeightPx(sizeSp: Float): Int =
+        (cardLineHeightDp(sizeSp) * resources.displayMetrics.density)
+            .toInt().coerceAtLeast(1)
+
     /**
      * 答えカード (v0.1.37, concept A): one of the answers as a
      * frosted-glass card floating on the sky — the reading glass
@@ -1634,9 +1695,21 @@ class MainActivity : Activity() {
      * 天気や気温と同じくらいの重要度で」) — and the cards form a
      * 2x2 grid of equal heights. Only the pressure card can carry
      * the extra [note] line (its 体調のひとこと).
+     *
+     * v0.1.44: the answer / note sizes are no longer constants —
+     * they are the day's fitted sizes (fitAnswerTextSize /
+     * fitNoteTextSize, one size shared by all four cards so the
+     * grid keeps one voice), and the line heights are set from the
+     * fitted size through the device font scale (cardLineHeightDp),
+     * so the rendered block is exactly what answerCardHeightDp
+     * budgeted. The ellipsis is a last-resort guard only: the
+     * fitting keeps every line inside the card (proven by
+     * MainActivityCardFitTest, including font scale 1.3).
      */
     private fun answerChip(
-        icon: IconKind, label: String, answer: String, note: String = ""
+        icon: IconKind, label: String, answer: String, note: String = "",
+        answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
+        noteSizeSp: Float = NOTE_SIZE_MAX_SP
     ): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1646,7 +1719,10 @@ class MainActivity : Activity() {
             // row is paid for inside the cards first, so the person
             // keeps a present height even on the smallest screen
             // (docs/FEATURE_v0.1.43.md, the budget table).
-            setPadding(dp(6), dp(8), dp(6), dp(8))
+            // v0.1.44: side padding 6 -> 8, so a full line of answer
+            // text keeps a breath from the glass edge (the width the
+            // fitting measures against, cardTextWidthPx, follows).
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             background = glassBg(24)
         }
         val iv = IconView(this, icon, accent)
@@ -1661,11 +1737,12 @@ class MainActivity : Activity() {
         })
         c.addView(TextView(this).apply {
             text = answer
-            textSize = 15f; setTextColor(ink)
+            textSize = answerSizeSp; setTextColor(ink)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             maxLines = 3
-            lineHeight = dp(20)
+            lineHeight = lineHeightPx(answerSizeSp)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(2), 0, 0)
         })
         if (note.isNotEmpty()) {
@@ -1676,10 +1753,11 @@ class MainActivity : Activity() {
             // heights stay equal on note days too.
             c.addView(TextView(this).apply {
                 text = note
-                textSize = 12f; setTextColor(sub)
+                textSize = noteSizeSp; setTextColor(sub)
                 gravity = Gravity.CENTER
                 maxLines = 2
-                lineHeight = dp(16)
+                lineHeight = lineHeightPx(noteSizeSp)
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(0, dp(3), 0, 0)
             })
         }
@@ -1934,6 +2012,8 @@ class MainActivity : Activity() {
      * - the conclusion: 10dp lead-in plus one fitted line height per
      *   line of [fit] (the TextViews' own lineHeight values);
      * - the gap note when present: 8dp padding + its 26dp line;
+     * - the top pressure advice line when present (v0.1.44): 8dp
+     *   padding + [pressureLineCount] × its 22dp line height;
      * - the answer cards (v0.1.37; a 2x2 grid since v0.1.43): two
      *   rows of [answerCardHeightDp] with an 8dp gap between them;
      * - the small lines: 10dp top padding + [smallLineCount] × their
@@ -1941,7 +2021,10 @@ class MainActivity : Activity() {
      */
     private fun homeFixedHeightDp(
         fit: ConclusionFit, hasGapNote: Boolean, chipAnswerLines: Int, smallLineCount: Int,
-        headerExtraDp: Float = 0f, cardNoteLines: Int = 0
+        headerExtraDp: Float = 0f, cardNoteLines: Int = 0,
+        pressureLineCount: Int = 0,
+        cardAnswerSizeSp: Float = ANSWER_SIZE_MAX_SP,
+        cardNoteSizeSp: Float = NOTE_SIZE_MAX_SP
     ): Float {
         // headerExtraDp: night mode's header row grows by the toggle's
         // vertical padding (v0.1.36); today mode's header is the bare
@@ -1949,67 +2032,180 @@ class MainActivity : Activity() {
         var h = 32f + 21f + headerExtraDp
         h += 10f + fit.lines.size * (fit.sizeSp * 1.22f).toInt()
         if (hasGapNote) h += 34f
-        h += 2 * answerCardHeightDp(chipAnswerLines, cardNoteLines) + 8
+        if (pressureLineCount > 0) h += 8f + pressureLineCount * PRESSURE_LINE_HEIGHT_DP
+        h += 2 * answerCardHeightDp(
+            chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
+        ) + 8
         h += 10 + smallLineCount * 22 + (smallLineCount - 1).coerceAtLeast(0) * 5
         return h
     }
 
     /**
+     * The card label's text height (dp): 20dp at the default font
+     * scale (the value the budgets have carried since v0.1.43),
+     * growing with the device font scale past it — the label itself
+     * stays 13sp, so at font scale 1.3 its glyphs need the room
+     * (v0.1.44).
+     */
+    private fun labelHeightDp(): Float =
+        maxOf(20f, 13f * fontScale() * 1.45f)
+
+    /**
      * One answer card's height (dp), the same for all four cards so
      * the 2x2 grid's heights are equal (v0.1.43): 8dp card padding
-     * + 24dp icon + 4dp label padding + 20dp label (13sp bold,
-     * padding included) + 2dp answer padding +
-     * [chipAnswerLines] × the answers' 20dp line height + the note
-     * block when the day has one (3dp padding + [cardNoteLines] ×
-     * the note's 16dp line height) + 8dp card padding. The note
+     * + 24dp icon + 4dp label padding + the label's height
+     * ([labelHeightDp]) + 2dp answer padding + [chipAnswerLines] ×
+     * the answers' line height at the day's fitted size
+     * ([cardLineHeightDp] of [answerSizeSp]) + the note block when
+     * the day has one (3dp padding + [cardNoteLines] × the note's
+     * line height at [noteSizeSp]) + 8dp card padding. The note
      * block is reserved in every card's height on note days — only
      * the pressure card fills it — so all four stay one height.
      * The padding / icon / label-padding values are the v0.1.43
      * trims (14/28/5 until v0.1.42): the grid's second row is paid
-     * for inside the cards first (docs/FEATURE_v0.1.43.md).
+     * for inside the cards first (docs/FEATURE_v0.1.43.md). The
+     * line heights were flat 20 / 16dp until v0.1.43; since
+     * v0.1.44 they follow the fitted sizes and the font scale, so
+     * the budget always pays for exactly what is rendered.
      */
-    private fun answerCardHeightDp(chipAnswerLines: Int, cardNoteLines: Int): Float {
-        var h = 8f + 24 + 4 + 20 + 2 + chipAnswerLines * 20 + 8
-        if (cardNoteLines > 0) h += 3 + cardNoteLines * 16
+    private fun answerCardHeightDp(
+        chipAnswerLines: Int, cardNoteLines: Int,
+        answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
+        noteSizeSp: Float = NOTE_SIZE_MAX_SP
+    ): Float {
+        var h = 8f + 24 + 4 + labelHeightDp() + 2 +
+            chipAnswerLines * cardLineHeightDp(answerSizeSp) + 8
+        if (cardNoteLines > 0) h += 3 + cardNoteLines * cardLineHeightDp(noteSizeSp)
         return h
     }
 
     /**
-     * How many lines the tallest of the four card answers wraps to
-     * (1..3, the cards' maxLines), measured with the same bold face
-     * the cards render in: each card gets half of the column width
-     * minus the one 8dp gap between the two cards in its row
-     * (v0.1.43; the three-across row divided by 3 until v0.1.42) and
-     * its own 6+6dp padding. A non-positive width falls back to the
-     * maximum — the conservative side for the budget.
+     * The text width (px) inside one answer card: each card gets
+     * half of the column width minus the one 8dp gap between the
+     * two cards in its row (v0.1.43; the three-across row divided
+     * by 3 until v0.1.42) and its own side padding (8+8dp since
+     * v0.1.44; 6+6 until v0.1.43).
      */
-    private fun chipAnswerLines(answers: List<String>): Int {
+    private fun cardTextWidthPx(): Float {
         val dm = resources.displayMetrics
-        val chipTextPx = (dm.widthPixels - dp(40) - dp(8)) / 2f - dp(12)
-        if (chipTextPx <= 0f) return 3
-        val paint = Paint().apply { typeface = Typeface.DEFAULT_BOLD }
-        paint.textSize = 15f * dm.scaledDensity
-        return answers.maxOf { s ->
-            val w = paint.measureText(s)
-            if (w <= 0f) 1 else ceil(w / chipTextPx).toInt().coerceIn(1, 3)
-        }
+        return (dm.widthPixels - dp(40) - dp(8)) / 2f - dp(16)
+    }
+
+    /** Lines [text] wraps to at [paint]'s size within [widthPx]. */
+    private fun wrappedLines(paint: Paint, text: String, widthPx: Float): Int {
+        if (text.isEmpty()) return 0
+        val w = paint.measureText(text)
+        return if (w <= 0f) 1 else ceil(w / widthPx).toInt().coerceAtLeast(1)
+    }
+
+    /** The bold face the card answers render in, at [sizeSp]. */
+    private fun boldPaint(sizeSp: Float): Paint = Paint().apply {
+        typeface = Typeface.DEFAULT_BOLD
+        textSize = sizeSp * resources.displayMetrics.scaledDensity
     }
 
     /**
-     * How many lines the pressure card's note wraps to (0 when the
-     * day has no note), measured with the regular face at the note's
-     * 12sp against the same card text width as [chipAnswerLines],
-     * capped at the note view's maxLines (2).
+     * The day's shared answer size (v0.1.44): the largest size in
+     * [ANSWER_SIZE_MIN_SP]..[ANSWER_SIZE_MAX_SP] (0.5sp steps) at
+     * which *every* answer wraps to at most two lines inside a
+     * card — or the floor, when even that cannot hold two lines
+     * (the tallest answer then takes its third line, the cards'
+     * maxLines, and [chipAnswerLines] budgets it). At the default
+     * font scale every Rules pattern fits two lines at the full
+     * 15sp, so nothing changes; the shrink engages only when the
+     * device font scale (or a narrower screen) stretches the text.
      */
-    private fun cardNoteLines(note: String): Int {
+    private fun fitAnswerTextSize(answers: List<String>): Float {
+        val width = cardTextWidthPx()
+        if (width <= 0f) return ANSWER_SIZE_MIN_SP
+        var size = ANSWER_SIZE_MAX_SP
+        while (size > ANSWER_SIZE_MIN_SP) {
+            val paint = boldPaint(size)
+            if (answers.all { wrappedLines(paint, it, width) <= 2 }) return size
+            size -= 0.5f
+        }
+        return ANSWER_SIZE_MIN_SP
+    }
+
+    /**
+     * How many lines the tallest of the four card answers wraps to
+     * at the day's fitted [sizeSp] (1..3, the cards' maxLines),
+     * measured with the same bold face the cards render in. A
+     * non-positive width falls back to the maximum — the
+     * conservative side for the budget.
+     */
+    private fun chipAnswerLines(answers: List<String>, sizeSp: Float): Int {
+        val width = cardTextWidthPx()
+        if (width <= 0f) return 3
+        val paint = boldPaint(sizeSp)
+        return answers.maxOf { wrappedLines(paint, it, width) }.coerceIn(1, 3)
+    }
+
+    /**
+     * The pressure note's fitted size (v0.1.44): the largest size
+     * in [NOTE_SIZE_MIN_SP]..[NOTE_SIZE_MAX_SP] at which the note
+     * wraps to at most its two lines — the note is short, so this
+     * stays at the full 12sp until a large font scale stretches it.
+     */
+    private fun fitNoteTextSize(note: String): Float {
+        if (note.isEmpty()) return NOTE_SIZE_MAX_SP
+        val width = cardTextWidthPx()
+        if (width <= 0f) return NOTE_SIZE_MIN_SP
+        var size = NOTE_SIZE_MAX_SP
+        while (size > NOTE_SIZE_MIN_SP) {
+            val paint = Paint()
+            paint.textSize = size * resources.displayMetrics.scaledDensity
+            if (wrappedLines(paint, note, width) <= 2) return size
+            size -= 0.5f
+        }
+        return NOTE_SIZE_MIN_SP
+    }
+
+    /**
+     * How many lines the pressure card's note wraps to at its
+     * fitted [sizeSp] (0 when the day has no note), measured with
+     * the regular face against the same card text width as
+     * [chipAnswerLines], capped at the note view's maxLines (2).
+     */
+    private fun cardNoteLines(note: String, sizeSp: Float): Int {
         if (note.isEmpty()) return 0
-        val dm = resources.displayMetrics
-        val chipTextPx = (dm.widthPixels - dp(40) - dp(8)) / 2f - dp(12)
-        if (chipTextPx <= 0f) return 2
+        val width = cardTextWidthPx()
+        if (width <= 0f) return 2
         val paint = Paint()
-        paint.textSize = 12f * dm.scaledDensity
-        val w = paint.measureText(note)
-        return if (w <= 0f) 1 else ceil(w / chipTextPx).toInt().coerceIn(1, 2)
+        paint.textSize = sizeSp * resources.displayMetrics.scaledDensity
+        return wrappedLines(paint, note, width).coerceIn(1, 2)
+    }
+
+    /**
+     * The top pressure advice line's sentence (v0.1.44), or "" when
+     * the day carries no advice. The gate is the card note's own:
+     * the line exists exactly on the days the pressure card shows
+     * its 体調のひとこと (the sensitivity's gate, unchanged), so
+     * the top of the screen stays quiet on calm days. The wording
+     * is the α-line's sentence form — Rules' title already reads
+     * 「気圧が下がり気味。頭が重くなりやすいかも」 at levels 1–2;
+     * at level 0 the title is the state alone, so the note (its
+     * action sentence) completes it.
+     */
+    private fun pressureAdviceText(pres: Rules.PressureAdvice): String = when {
+        pres.note.isEmpty() -> ""
+        pres.level >= 1 -> pres.title
+        else -> "${pres.title}。${pres.note}"
+    }
+
+    /**
+     * How many lines the top pressure advice wraps to (0 when
+     * absent), measured in its bold 16sp face against the width
+     * left of the conclusion column after its 20dp icon and 8dp
+     * gap, capped at the view's maxLines (2).
+     */
+    private fun pressureAdviceLines(text: String): Int {
+        if (text.isEmpty()) return 0
+        val availPx = resources.displayMetrics.widthPixels - dp(40) - dp(20) - dp(8)
+        if (availPx <= 0) return 2
+        return wrappedLines(
+            boldPaint(PRESSURE_LINE_SIZE_SP), text, availPx.toFloat()
+        ).coerceIn(1, 2)
     }
 
     private fun showHome(f: Forecast) {
@@ -2058,6 +2254,13 @@ class MainActivity : Activity() {
         // further down reads the same values.
         val pres = Rules.pressure(disp, sensitivity())
         val gapNoteText = Rules.gapNote(disp)
+        // The top pressure advice line (v0.1.44): present exactly
+        // on the days the pressure card carries its note, and part
+        // of the fixed parts like the gap note — its sentence and
+        // its wrapped line count are settled here, ahead of the
+        // person's sizing.
+        val pressureLineText = pressureAdviceText(pres)
+        val pressureLineCount = pressureAdviceLines(pressureLineText)
         // Editorial layout (v0.1.13, the B5 pattern; glass cards
         // restored under the answers in v0.1.37, a 2x2 grid since
         // v0.1.43). The sky
@@ -2173,6 +2376,39 @@ class MainActivity : Activity() {
                 skyHalo(this)
             })
         }
+        if (pressureLineText.isNotEmpty()) {
+            // The pressure advice at the top (v0.1.44, the user's
+            // word: 「画面上部にも気圧のアドバイスをして」): an
+            // icon-led line closing the conclusion block, in the
+            // sentence form the α-frame small line used until
+            // v0.1.42 (Rules' title). It joins the block only on
+            // the days the pressure card carries its note — the
+            // same sensitivity gate — so a calm day adds nothing
+            // up here. The state icon is the card's own
+            // (pressureIcon), the words are ink bold at 16sp with
+            // the small halo of the other sky-direct lines, and the
+            // wrapped height is in the fixed budget
+            // (homeFixedHeightDp's pressureLineCount).
+            val prow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            val piv = IconView(this, pressureIcon(pres), accent)
+            piv.contentDescription = "気圧"
+            prow.addView(piv, LinearLayout.LayoutParams(dp(20), dp(20)))
+            prow.addView(TextView(this).apply {
+                text = pressureLineText
+                textSize = PRESSURE_LINE_SIZE_SP; setTextColor(ink)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), 0, 0, 0)
+                lineHeight = dp(PRESSURE_LINE_HEIGHT_DP.toInt())
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                skyHaloSmall(this)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            conclusionGroup.addView(prow)
+        }
         col.addView(conclusionGroup)
         intro.add(conclusionGroup)
 
@@ -2232,15 +2468,18 @@ class MainActivity : Activity() {
             daytimeFeelAvg = Rules.daytimeFeelAvg(disp),
             daytimeHumidityAvg = Rules.daytimeHumidityAvg(disp)
         )
-        // The card grid's shared line counts (v0.1.43): the four
-        // answers measured together, and the pressure note's wrap —
-        // both are fixed parts of the day, and the grid built below
-        // takes its card height from the same numbers.
-        val cardAnswerLines = chipAnswerLines(
-            listOf(clothingChip, umbChip, sunChip, pres.state)
-        )
-        val noteLines = cardNoteLines(pres.note)
-        val cardH = answerCardHeightDp(cardAnswerLines, noteLines)
+        // The card grid's shared sizes and line counts (v0.1.43;
+        // fitted sizes since v0.1.44): the four answers measured
+        // together at the day's fitted answer size, and the
+        // pressure note's wrap at its fitted size — all fixed parts
+        // of the day, and the grid built below takes its card
+        // height and its text sizes from the same numbers.
+        val cardAnswers = listOf(clothingChip, umbChip, sunChip, pres.state)
+        val answerSize = fitAnswerTextSize(cardAnswers)
+        val cardAnswerLines = chipAnswerLines(cardAnswers, answerSize)
+        val noteSize = fitNoteTextSize(pres.note)
+        val noteLines = cardNoteLines(pres.note, noteSize)
+        val cardH = answerCardHeightDp(cardAnswerLines, noteLines, answerSize, noteSize)
         val personH = PersonFigure.heightDp(
             homeColumnHeightDp(),
             homeFixedHeightDp(
@@ -2248,7 +2487,10 @@ class MainActivity : Activity() {
                 cardAnswerLines,
                 smallLineCount,
                 headerExtraDp = if (tomorrowMode) 12f else 0f,
-                cardNoteLines = noteLines
+                cardNoteLines = noteLines,
+                pressureLineCount = pressureLineCount,
+                cardAnswerSizeSp = answerSize,
+                cardNoteSizeSp = noteSize
             ),
             PersonFigure.padTopRatio(personSpec)
         )
@@ -2323,19 +2565,25 @@ class MainActivity : Activity() {
         val cardLp = { LinearLayout.LayoutParams(0, dp(cardH.roundToInt()), 1f) }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(
-            answerChip(clothingIcon(clothing.rank), "服装", clothingChip), cardLp()
+            answerChip(clothingIcon(clothing.rank), "服装", clothingChip, answerSizeSp = answerSize),
+            cardLp()
         )
         row1.addView(
-            answerChip(umbrellaIcon(umb.level), "傘", umbChip),
+            answerChip(umbrellaIcon(umb.level), "傘", umbChip, answerSizeSp = answerSize),
             cardLp().apply { leftMargin = dp(8) }
         )
         grid.addView(row1)
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(
-            answerChip(sunscreenIcon(disp.uvMax), "日焼け止め", sunChip), cardLp()
+            answerChip(
+                sunscreenIcon(disp.uvMax), "日焼け止め", sunChip, answerSizeSp = answerSize
+            ), cardLp()
         )
         row2.addView(
-            answerChip(pressureIcon(pres), "気圧", pres.state, pres.note),
+            answerChip(
+                pressureIcon(pres), "気圧", pres.state, pres.note,
+                answerSizeSp = answerSize, noteSizeSp = noteSize
+            ),
             cardLp().apply { leftMargin = dp(8) }
         )
         grid.addView(
@@ -2397,8 +2645,10 @@ class MainActivity : Activity() {
         }
         // v0.1.43: the pressure small line is gone — pressure is
         // the fourth answer card above now (it sat here as the
-        // α-frame since v0.1.13). Its full sentence (title, timing,
-        // action) still lives on Detail's pressure section.
+        // α-frame since v0.1.13). Since v0.1.44 its advice sentence
+        // also rides at the top, in the conclusion block (the
+        // user's word); the full sentence (title, timing, action)
+        // still lives on Detail's pressure section.
         if (tomorrowMode) {
             // Tonight survives as one line (v0.1.36): the moon mark,
             // today's evening material in tonight's words. The 帰り /
@@ -3188,7 +3438,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.43（プロトタイプ）"
+            text = "天気のこたえ v0.1.44（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
