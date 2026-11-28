@@ -125,6 +125,54 @@ class RulesTest {
         assertEquals(2, Rules.pressure(d2, 1).level)
     }
 
+    // v0.1.43: the card's state word and note. The state exists every
+    // day (the card is always shown); the note keeps the old
+    // sensitivity gate.
+
+    @Test fun pressureState_steadyDay_isStable() {
+        val r = Rules.pressure(day(pressure = { 1013.0 }), 1)
+        assertEquals("安定", r.state)
+        assertEquals("", r.note)
+    }
+
+    @Test fun pressureState_risingDay_isRising() {
+        val d = day(pressure = { 1010.0 + it * 0.6 }) // 6h rise = 3.6, min stays >= 1007
+        val r = Rules.pressure(d, 1)
+        assertEquals(-1, r.level)
+        assertEquals("上がり気味", r.state)
+        assertEquals("", r.note)
+    }
+
+    @Test fun pressureState_levels() {
+        assertEquals(
+            "急降下",
+            Rules.pressure(day(pressure = { 1024.0 - it * 1.2 }), 1).state
+        )
+        assertEquals(
+            "下がり気味",
+            Rules.pressure(day(pressure = { 1020.0 - it * 0.6 }), 1).state
+        )
+        assertEquals(
+            "少し下がり気味",
+            Rules.pressure(day(pressure = { 1015.0 - it * 0.3 }), 1).state
+        )
+    }
+
+    @Test fun pressureNote_followsSensitivityGate() {
+        val moderate = day(pressure = { 1020.0 - it * 0.6 }) // level 1
+        assertEquals("頭が重くなりやすいかも", Rules.pressure(moderate, 1).note)
+        // 弱い surfaces only level 2: the note stays empty at level 1
+        // even though the state word still shows.
+        val weak = Rules.pressure(moderate, 0)
+        assertEquals("下がり気味", weak.state)
+        assertEquals("", weak.note)
+        val steep = day(pressure = { 1024.0 - it * 1.2 }) // level 2
+        assertEquals("頭痛・だるさが出やすいかも", Rules.pressure(steep, 0).note)
+        val slight = day(pressure = { 1015.0 - it * 0.3 }) // level 0
+        assertEquals("敏感な人は無理のない範囲で", Rules.pressure(slight, 2).note)
+        assertEquals("", Rules.pressure(slight, 1).note)
+    }
+
     // ---------- 帰り・明日・結論 ----------
 
     @Test fun eveningLine_rain() {

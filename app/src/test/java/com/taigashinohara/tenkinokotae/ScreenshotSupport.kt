@@ -98,6 +98,22 @@ object ScreenshotSupport {
     )
 
     /**
+     * The sunny day under falling pressure (v0.1.43): pressure slides
+     * 1020 -> 1006.2 across the day, a 3.6 hPa drop over every 6 h
+     * window — Rules level 1 （下がり気味）, so the pressure answer
+     * card carries its 体調のひとこと note at the default
+     * sensitivity. Everything else matches the sunny fixture, so the
+     * golden isolates the pressure card's note-day form.
+     */
+    fun fallingCacheJson(): String = weatherCacheJson(
+        code = 0, prob = 0, prec = 0.0,
+        base = 27.5, amp = 3.5, uvPeak = 9.2,
+        dailyMax = listOf(30.0, 32.0, 30.0), dailyMin = listOf(22.0, 24.0, 22.0),
+        dailyUv = listOf(8.5, 9.2, 8.5),
+        pressure = { h -> 1020.0 - h * 0.6 }
+    )
+
+    /**
      * The shared fixture builder behind the weather caches: one
      * weather code all day, a sine temperature bell peaking around
      * 14:00, sunrise 06:00 / sunset 18:10 on all three days.
@@ -105,7 +121,8 @@ object ScreenshotSupport {
     fun weatherCacheJson(
         code: Int, prob: Int, prec: Double,
         base: Double, amp: Double, uvPeak: Double,
-        dailyMax: List<Double>, dailyMin: List<Double>, dailyUv: List<Double>
+        dailyMax: List<Double>, dailyMin: List<Double>, dailyUv: List<Double>,
+        pressure: (Int) -> Double = { h -> 1015.0 + h % 3 }
     ): String {
         val dates = listOf(today().minusDays(1), today(), today().plusDays(1))
         fun arr(values: List<String>): String = values.joinToString(",", "[", "]")
@@ -132,7 +149,7 @@ object ScreenshotSupport {
                 probL.add(prob.toString())
                 precL.add("%.1f".format(prec))
                 codeL.add(code.toString())
-                pres.add((1015 + h % 3).toString())
+                pres.add("%.1f".format(pressure(h)))
                 wind.add("2.0")
                 hum.add("45")
                 val u = if (h in 7..17) uvPeak * sin((h - 6) / 12.0 * Math.PI) else 0.0
@@ -269,6 +286,8 @@ object ScreenshotSupport {
     fun seedRainCache(context: Context) = seedCache(context, rainCacheJson())
 
     fun seedSnowCache(context: Context) = seedCache(context, snowCacheJson())
+
+    fun seedFallingCache(context: Context) = seedCache(context, fallingCacheJson())
 
     private fun seedCache(context: Context, json: String) {
         val prefs = context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
