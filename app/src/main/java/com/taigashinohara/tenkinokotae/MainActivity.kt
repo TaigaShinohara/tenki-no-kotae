@@ -341,47 +341,13 @@ class MainActivity : Activity() {
      * cards' icons. The day's color （その日の色） retired from
      * these roles with the redesign — the mock's world is navy on
      * sky throughout — and survives only as the widget headline's
-     * color (the snapshot's accentDark, via [toneFor]).
+     * color (the widget’s accentDark).
      */
     private val accent: Int
         get() = if (isDark) rgb(0xA9, 0xC8, 0xF5) else rgb(0x1E, 0x2C, 0x5F)
 
     /** Fixed sky blue for the Detail chart's area fill (was the day's tint). */
     private val skyTint: Int get() = rgb(0x7F, 0xA8, 0xE0)
-
-    private data class Tone(val accent: Int, val tint: Int)
-
-    /**
-     * その日の色 — bands match the clothing table in the design doc.
-     * Since v0.1.37 the table has exactly one caller left: the widget
-     * snapshot asks for the dark variant directly, because the
-     * widget's face is fixed dark (v0.1.14, see TenkiWidget.kt), and
-     * the day's color survives in the app only as that headline's
-     * color. The in-app roles it used to fill (sky base, glass tint,
-     * text accents) moved to the fixed concept-A sky palette and
-     * [accent]. The values are ART_DIRECTION §2, unchanged.
-     */
-    private fun toneFor(daytimeAvg: Double, dark: Boolean): Tone = if (dark) {
-        when {
-            daytimeAvg >= 28 -> Tone(rgb(0xFF, 0xA1, 0x83), rgb(0x3A, 0x23, 0x1B))
-            daytimeAvg >= 23 -> Tone(rgb(0xFF, 0xAB, 0x7A), rgb(0x40, 0x2A, 0x1C))
-            daytimeAvg >= 18 -> Tone(rgb(0xDE, 0xC9, 0x78), rgb(0x37, 0x32, 0x1B))
-            daytimeAvg >= 13 -> Tone(rgb(0x93, 0xD1, 0x8D), rgb(0x1E, 0x33, 0x20))
-            daytimeAvg >= 8 -> Tone(rgb(0x63, 0xC7, 0xD4), rgb(0x16, 0x33, 0x3A))
-            daytimeAvg >= 3 -> Tone(rgb(0x7C, 0xC7, 0xF0), rgb(0x1D, 0x32, 0x42))
-            else -> Tone(rgb(0x8F, 0xB9, 0xF5), rgb(0x18, 0x2A, 0x47))
-        }
-    } else {
-        when {
-            daytimeAvg >= 28 -> Tone(rgb(0xA6, 0x2B, 0x00), rgb(0xFB, 0xE7, 0xDB))
-            daytimeAvg >= 23 -> Tone(rgb(0xC1, 0x44, 0x00), rgb(0xFF, 0xED, 0xD9))
-            daytimeAvg >= 18 -> Tone(rgb(0x8A, 0x6D, 0x00), rgb(0xF7, 0xF0, 0xDA))
-            daytimeAvg >= 13 -> Tone(rgb(0x2E, 0x7D, 0x32), rgb(0xE7, 0xF3, 0xE4))
-            daytimeAvg >= 8 -> Tone(rgb(0x00, 0x69, 0x78), rgb(0xE0, 0xF3, 0xF5))
-            daytimeAvg >= 3 -> Tone(rgb(0x02, 0x77, 0xBD), rgb(0xE0, 0xF2, 0xFB))
-            else -> Tone(rgb(0x0D, 0x47, 0xA1), rgb(0xE2, 0xED, 0xFA))
-        }
-    }
 
     /** Text color on an accent fill: dark accents take white, light (dark-mode) accents take ink. */
     private fun onAccent(accent: Int): Int {
@@ -860,7 +826,7 @@ class MainActivity : Activity() {
     )
 
     private lateinit var tabButtons: List<TabButton>
-    private val prefs by lazy { getSharedPreferences("tenki_prefs", MODE_PRIVATE) }
+    private val prefs by lazy { ForecastStore.preferences(this) }
 
     private var forecast: Forecast? = null
     private var forecastError: String? = null
@@ -912,6 +878,32 @@ class MainActivity : Activity() {
      * shows without the note.
      */
     private var staleCache = false
+    private var forecastFetchedAt = 0L
+    private var lastAttemptAt = 0L
+    private var resumed = false
+    private var lastCalendarDate: LocalDate? = null
+    private var lastOutingDate: LocalDate? = null
+    private var lastNight = false
+    private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val checkTime = Runnable { checkForecastTime() }
+    private val applySharedForecast = Runnable {
+        if (resumed && !loadInFlight) {
+            val previousTime = forecastFetchedAt
+            val previousSource = backupMode
+            if (showCachedForecast(city()) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
+                staleCache = false
+                forecastError = null
+                if (currentTab != 2) showScreen(currentTab)
+            }
+        }
+    }
+    private val cacheListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val name = city().name
+        if (key == "cache_at_$name" || key == "metcache_at_$name") {
+            clockHandler.removeCallbacks(applySharedForecast)
+            clockHandler.post(applySharedForecast)
+        }
+    }
     /**
      * A load generation is still fetching (FETCH_REVIEW #2): plain
      * loadWeather calls (the error screen's retry button) are ignored
@@ -941,7 +933,7 @@ class MainActivity : Activity() {
      */
     private var bakedSceneDark: Boolean? = null
 
-    private fun city(): City = Cities.byName(prefs.getString("city", "大阪") ?: "大阪")
+    private fun city(): City = ForecastStore.city(prefs)
     private fun feelOffset(): Int = prefs.getInt("feel", 0)
     private fun sensitivity(): Int = prefs.getInt("sens", 1)
 
@@ -1065,26 +1057,61 @@ class MainActivity : Activity() {
         // honors reduced-motion / battery-saver by staying a still
         // picture. Re-applying the background refreshes the phase for
         // the current time after a long background stay.
+        resumed = true
         if (::skyView.isInitialized) {
             applyBackground()
-            skyView.motionEnabled = skyMotion()
-            if (skyMotion()) skyView.startAnimation() else skyView.stopAnimation()
-            // v0.1.41: if the scene crossed its token flip while the
-            // app was away (the user comes back after dusk), rebuild
-            // the current screen so its baked colors follow the sky.
-            val baked = bakedSceneDark
-            if (baked != null && baked != isDark) {
-                if (currentTab == 1) {
-                    detailScrollView?.let { detailScrollY = it.scrollY }
-                }
-                showScreen(currentTab)
-            }
+            applySkyMotion()
+            prefs.registerOnSharedPreferenceChangeListener(cacheListener)
+            applySharedForecast.run()
+            checkForecastTime()
         }
     }
 
+    /** Re-evaluate the selected date at midnight, 19:00 and the end of an overnight outing. */
+    private fun checkForecastTime() {
+        if (!resumed) return
+        val now = System.currentTimeMillis()
+        val local = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo)
+        val calendarDate = local.toLocalDate()
+        val activeDate = prefs.outingHours().activeDate(calendarDate, local.toLocalTime())
+        val night = local.hour >= Rules.NIGHT_SWITCH_HOUR
+        val calendarChanged = lastCalendarDate != null && lastCalendarDate != calendarDate
+        val boundary = lastCalendarDate != null && (activeDate != lastOutingDate || night != lastNight)
+        lastCalendarDate = calendarDate
+        lastOutingDate = activeDate
+        lastNight = night
+        if (calendarChanged) homeManualToday = false
+
+        val expired = forecast != null && !ForecastStore.valid(forecastFetchedAt, now)
+        val refreshDue = now - maxOf(forecastFetchedAt, lastAttemptAt) >= ForecastStore.REFRESH_MS
+        applyBackground()
+        if ((calendarChanged || expired || refreshDue) && !loadInFlight) {
+            loadWeather()
+        } else if (calendarChanged || boundary || bakedSceneDark?.let { it != isDark } == true) {
+            if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
+            showScreen(currentTab)
+        }
+        clockHandler.removeCallbacks(checkTime)
+        val nextHour = local.withMinute(0).withSecond(0).withNano(0).plusHours(1)
+        val deadlines = listOf(nextHour.toInstant().toEpochMilli() - nowMillis(),
+            maxOf(forecastFetchedAt, lastAttemptAt) + ForecastStore.REFRESH_MS - now,
+            forecastFetchedAt + ForecastStore.EXPIRY_MS - now)
+        clockHandler.postDelayed(checkTime, deadlines.filter { it > 0 }.minOrNull() ?: 60_000L)
+    }
+
     override fun onPause() {
+        resumed = false
+        prefs.unregisterOnSharedPreferenceChangeListener(cacheListener)
+        clockHandler.removeCallbacks(applySharedForecast)
+        clockHandler.removeCallbacks(checkTime)
         if (::skyView.isInitialized) skyView.stopAnimation()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        ++loadGeneration
+        for (gen in liveConnections.keys.toList()) stopGeneration(gen)
+        super.onDestroy()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -1175,55 +1202,37 @@ class MainActivity : Activity() {
         staleCache = false
         detailScrollY = 0
         val target = city()
+        val requestedAt = System.currentTimeMillis()
+        lastAttemptAt = requestedAt
 
         // Cache-first display (FETCH_REVIEW #3). The intro staging is
         // not replayed for a cache display, nor for its replacement.
         val cachedShown = showCachedForecast(target)
         introAnimate = !cachedShown
         loading = !cachedShown
-        if (!cachedShown) forecast = null
+        if (!cachedShown) {
+            forecast = null
+            forecastFetchedAt = 0L
+        }
         showScreen(currentTab)
 
-        thread { runFetch(gen, target, cachedShown) }
+        thread { runFetch(gen, target, cachedShown, requestedAt) }
     }
 
-    /**
-     * Puts the freshest usable cache for [target] on screen — the
-     * Open-Meteo cache first, then the MET cache, each only if under
-     * 24 h old (the same freshness the old failure fallback used).
-     * Only this city's own entries are ever read: the keys are
-     * per-city by construction. Returns true when something was shown.
-     */
     private fun showCachedForecast(target: City): Boolean {
-        val cached = prefs.getString("cache_${target.name}", null)
-        val cachedAt = prefs.getLong("cache_at_${target.name}", 0L)
-        if (cached != null &&
-            System.currentTimeMillis() - cachedAt < 24 * 60 * 60 * 1000L
-        ) {
-            try {
-                forecast = WeatherApi.parse(org.json.JSONObject(cached))
-                backupMode = false
-                backupYesterday = null
-                return true
-            } catch (ignored: Exception) {
-                // fall through to the MET cache
-            }
-        }
-        val metCached = prefs.getString("metcache_${target.name}", null)
-        val metCachedAt = prefs.getLong("metcache_at_${target.name}", 0L)
-        if (metCached != null &&
-            System.currentTimeMillis() - metCachedAt < 24 * 60 * 60 * 1000L
-        ) {
-            try {
-                forecast = MetApi.parse(org.json.JSONObject(metCached))
-                backupMode = true
-                backupYesterday = yesterdayFromOpenMeteoCache(target)
-                return true
-            } catch (ignored: Exception) {
-                // nothing usable is cached
-            }
-        }
-        return false
+        val now = System.currentTimeMillis()
+        val active = ForecastTarget.widget(prefs, nowMillis())
+        val date = if (!homeManualToday && active.date == todayTokyo() && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR)
+            active.date.plusDays(1) else active.date
+        val record = ForecastStore.latest(prefs, target, now, active.copy(date = date))
+            ?: ForecastStore.latest(prefs, target, now) ?: return false
+        forecast = record.forecast
+        forecastFetchedAt = record.fetchedAt
+        backupMode = record.source == ForecastSource.BACKUP
+        backupYesterday = if (backupMode) {
+            ForecastStore.previousDay(prefs, target, todayTokyo(), System.currentTimeMillis())
+        } else null
+        return true
     }
 
     /**
@@ -1235,7 +1244,7 @@ class MainActivity : Activity() {
      * touching the UI, so a superseded generation can neither write a
      * cache nor paint the screen.
      */
-    private fun runFetch(gen: Int, target: City, cachedShown: Boolean) {
+    private fun runFetch(gen: Int, target: City, cachedShown: Boolean, requestedAt: Long) {
         fun current() = gen == loadGeneration
         val isCancelled = { !current() }
         val register: (HttpURLConnection) -> Unit = { conn ->
@@ -1250,64 +1259,32 @@ class MainActivity : Activity() {
         // [settle] releases the load-in-flight guard in the same UI
         // pass, so a retry tap can never slip in between the flag and
         // the screen update.
-        fun applyFetched(
-            f: Forecast, backup: Boolean, yday: DayForecast?,
-            animate: Boolean, settle: Boolean
-        ) {
+        fun saveAndShow(body: String, source: ForecastSource, settle: Boolean): Boolean {
+            if (!current()) return false
+            try {
+                ForecastStore.save(prefs, target, source, body, requestedAt, System.currentTimeMillis())
+            } catch (e: Exception) {
+                if (source == ForecastSource.PRIMARY) primaryError = e
+                return false
+            }
+            val animate = !shown
+            shown = true
             runOnUiThread {
                 if (!current()) return@runOnUiThread
-                forecast = f
-                backupMode = backup
-                backupYesterday = yday
+                // A widget fetch may have finished first. Always publish the newest stored generation.
+                showCachedForecast(target)
                 staleCache = false
                 loading = false
                 if (settle) loadInFlight = false
                 introAnimate = animate
                 showScreen(currentTab)
+                TenkiWidgetProvider.requestUpdate(this)
             }
-        }
-
-        // Parses + caches + shows a primary-source response. False
-        // when the generation moved on or parsing failed — a parse
-        // failure is treated as a primary failure, as before, so the
-        // backup still gets its turn.
-        fun showPrimary(text: String, settle: Boolean): Boolean {
-            if (!current()) return false
-            val f = try {
-                WeatherApi.parse(org.json.JSONObject(text))
-            } catch (e: Exception) {
-                primaryError = e
-                return false
-            }
-            if (!current()) return false
-            // Keep the last good response so a later network failure
-            // can still show something instead of an error screen.
-            prefs.edit()
-                .putString("cache_${target.name}", text)
-                .putLong("cache_at_${target.name}", System.currentTimeMillis())
-                .apply()
-            applyFetched(f, backup = false, yday = null, animate = !shown, settle = settle)
-            shown = true
             return true
         }
 
-        fun showBackup(text: String, settle: Boolean): Boolean {
-            if (!current()) return false
-            val f = try {
-                MetApi.parse(org.json.JSONObject(text))
-            } catch (ignored: Exception) {
-                return false
-            }
-            if (!current()) return false
-            prefs.edit()
-                .putString("metcache_${target.name}", text)
-                .putLong("metcache_at_${target.name}", System.currentTimeMillis())
-                .apply()
-            val yday = yesterdayFromOpenMeteoCache(target)
-            applyFetched(f, backup = true, yday = yday, animate = !shown, settle = settle)
-            shown = true
-            return true
-        }
+        fun showPrimary(body: String, settle: Boolean) = saveAndShow(body, ForecastSource.PRIMARY, settle)
+        fun showBackup(body: String, settle: Boolean) = saveAndShow(body, ForecastSource.BACKUP, settle)
 
         // This generation is fully settled with data on screen.
         fun finishOk() {
@@ -1323,10 +1300,12 @@ class MainActivity : Activity() {
                 if (!current()) return@runOnUiThread
                 loading = false
                 loadInFlight = false
-                if (cachedShown) {
+                if (showCachedForecast(target)) {
                     staleCache = true
                     introAnimate = false
                 } else {
+                    forecast = null
+                    forecastFetchedAt = 0L
                     forecastError = primaryError?.message ?: "不明なエラー"
                 }
                 if (currentTab != 2) showScreen(currentTab)
@@ -1398,14 +1377,8 @@ class MainActivity : Activity() {
                 if (backupDone.await(backupDrainMs, TimeUnit.MILLISECONDS) && current()) {
                     backupText.get()?.let { bText ->
                         try {
-                            MetApi.parse(org.json.JSONObject(bText))
-                            prefs.edit()
-                                .putString("metcache_${target.name}", bText)
-                                .putLong(
-                                    "metcache_at_${target.name}",
-                                    System.currentTimeMillis()
-                                )
-                                .apply()
+                            ForecastStore.save(prefs, target, ForecastSource.BACKUP, bText,
+                                requestedAt, System.currentTimeMillis())
                         } catch (ignored: Exception) {
                             // an unparsable backup response is not cached
                         }
@@ -1451,18 +1424,6 @@ class MainActivity : Activity() {
         }
         if (primaryError == null) primaryError = primaryErr.get()
         finishWithFailure()
-    }
-
-    /** Yesterday's forecast from the cached Open-Meteo response, if still usable. */
-    private fun yesterdayFromOpenMeteoCache(target: City): DayForecast? {
-        val cached = prefs.getString("cache_${target.name}", null) ?: return null
-        val cachedAt = prefs.getLong("cache_at_${target.name}", 0L)
-        if (System.currentTimeMillis() - cachedAt >= 72 * 60 * 60 * 1000L) return null
-        return try {
-            WeatherApi.parse(org.json.JSONObject(cached)).day(shiftedStr(-1))
-        } catch (e: Exception) {
-            null
-        }
     }
 
     private fun todayStr(): String =
@@ -2629,7 +2590,13 @@ class MainActivity : Activity() {
             // (FETCH_REVIEW #3): say so quietly. Cleared the moment
             // fresh data replaces the cache.
             addLine(TextView(this).apply {
-                text = "前回のデータを表示しています"
+                val acquired = DateTimeFormatter.ofPattern("M/d H:mm", java.util.Locale.JAPAN)
+                    .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(forecastFetchedAt))
+                text = "${acquired}取得の予報 ・ 再取得"
+                isFocusable = true
+                minHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { loadWeather() }
                 textSize = 13f; setTextColor(sub)
                 skyHaloSmall(this)
             })
@@ -2676,51 +2643,6 @@ class MainActivity : Activity() {
             stageIn(intro)
         }
 
-        // Widget snapshot (v0.1.14): every Home display refreshes what
-        // the launcher widget shows. The widget never fetches — it
-        // only reads this. Short forms match the chips, so the
-        // launcher and the app never disagree. The accent is the dark
-        // variant: the widget face is fixed dark. Night mode does not
-        // turn the widget (v0.1.36): the snapshot is always *today's*
-        // answers, computed from today here even while Home's main
-        // display shows tomorrow.
-        val today = f.day(calendarDate.toString()) ?: return
-        val snap = if (active == date) advice else outingAdvice(f, active, hours, feelOffset())
-        val snapClothing = snap.clothing ?: return
-        val snapUmb = snap.umbrella ?: return
-        val snapSun = snap.sunscreen
-        val snapConclusion = snap.conclusion
-        WidgetSnapshot.save(
-            this,
-            WidgetSnapshot.Data(
-                city = city().name,
-                headline = conclusionSentences(snapConclusion).firstOrNull() ?: snapConclusion,
-                clothing = snapClothing.title.replace(" ＋ ", "＋").replace(" ／ ", "／"),
-                umbrella = snapUmb.title,
-                sunscreen = (snapSun?.title ?: "未取得").removePrefix("日焼け止めは")
-                    .removePrefix("日焼け止め").replace(" ＋ ", "＋"),
-                rank = snapClothing.rank,
-                umbrellaLevel = snapUmb.level.name,
-                uvMax = snap.uvMax ?: 0.0,
-                snow = snap.hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
-                daytimeFeelAvg = Rules.daytimeFeelAvg(today),
-                daytimeHumidityAvg = Rules.daytimeHumidityAvg(today),
-                accentDark = toneFor(Rules.daytimeAvg(today), dark = true).accent,
-                // v0.1.38: the widget's face follows the sky — the
-                // current hour's code (same pick as skyWeather) and
-                // the day's sunrise/sunset.
-                weatherCode = run {
-                    val nowH = (nowMinutesFloat() / 60).toInt()
-                    (today.hour(nowH) ?: today.hours.minByOrNull {
-                        kotlin.math.abs(it.hour - nowH)
-                    })?.weatherCode ?: -1
-                },
-                sunriseMin = minutesOf(today.sunrise, 360),
-                sunsetMin = minutesOf(today.sunset, 1080),
-                updatedAt = System.currentTimeMillis()
-            )
-        )
-        TenkiWidgetProvider.requestUpdate(this)
     }
 
     /**
@@ -3391,6 +3313,7 @@ class MainActivity : Activity() {
                 feelValues.indexOf(feelOffset()).coerceAtLeast(0)
             ) { i ->
                 prefs.edit().putInt("feel", feelValues[i]).apply()
+                TenkiWidgetProvider.requestUpdate(this)
                 showScreen(2)
             }
         ))
@@ -3772,6 +3695,10 @@ class MainActivity : Activity() {
                     }
                     setOnClickListener {
                         prefs.edit().putString("city", c.name).apply()
+                        TenkiWidgetProvider.requestUpdate(this@MainActivity)
+                        if (WidgetRefreshWorker.installed(this@MainActivity)) {
+                            WidgetRefreshWorker.refresh(this@MainActivity, replace = true)
+                        }
                         // A city change supersedes any in-flight load
                         // (its connections are disconnected, FETCH_REVIEW #2).
                         loadWeather(force = true)
