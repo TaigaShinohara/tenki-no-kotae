@@ -194,8 +194,9 @@ private class Figure(
 
     private fun portrait(img: Bitmap) {
         if (bareHead == null) originalPortrait(img) else saved {
-            // All body portraits meet the bare head at the same neck line.
-            canvas.clipRect(-img.width / 2f, 316f, img.width / 2f, 1024f)
+            // Overlap the last two pixels of the hair sprite's neck with the body.
+            val neckSeam = spec.visibleHair.top + bareHead.height - 2f
+            canvas.clipRect(-img.width / 2f, neckSeam, img.width / 2f, 1024f)
             originalPortrait(img)
         }
     }
