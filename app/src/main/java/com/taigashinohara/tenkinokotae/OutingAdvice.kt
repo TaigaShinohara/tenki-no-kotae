@@ -25,7 +25,7 @@ data class OutingAdvice(
     val conclusion: String
 )
 
-private fun Forecast.trip(date: LocalDate, hours: OutingHours): Map<Int, HourEntry> {
+internal fun Forecast.trip(date: LocalDate, hours: OutingHours): Map<Int, HourEntry> {
     val first = day(date.toString())
     val next = if (hours.end < hours.start) day(date.plusDays(1).toString()) else null
     return buildMap {

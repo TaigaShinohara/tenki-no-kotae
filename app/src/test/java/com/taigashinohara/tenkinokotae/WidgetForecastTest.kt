@@ -13,6 +13,12 @@ import java.time.LocalTime
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class WidgetForecastTest {
+    @org.junit.Before fun initializeWidgetScheduler() {
+        androidx.startup.AppInitializer.getInstance(app)
+            .initializeComponent(androidx.work.WorkManagerInitializer::class.java)
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    }
+
     private val app: Context get() = RuntimeEnvironment.getApplication()
     private val prefs get() = ForecastStore.preferences(app)
     private val city = Cities.list.first()
@@ -65,10 +71,49 @@ class WidgetForecastTest {
         assertEquals(ForecastSource.BACKUP, result.source)
     }
 
+    private fun metHours(target: LocalDate, times: IntRange): String {
+        val entries = times.joinToString(",") { hour ->
+            val time = target.atTime(hour, 0).atZone(WidgetSnapshot.tokyo).toInstant()
+            """{"time":"$time","data":{"instant":{"details":{"air_temperature":21,"relative_humidity":60,"wind_speed":2,"ultraviolet_index_clear_sky":1,"air_pressure_at_sea_level":1013}},"next_1_hours":{"details":{"precipitation_amount":0},"summary":{"symbol_code":"clearsky_day"}}}}"""
+        }
+        return """{"properties":{"timeseries":[$entries]}}"""
+    }
+
+    @Test fun laterPartialFetchKeepsCompleteOutingFromEitherSourceOrPriorResponse() {
+        val now = at(date, "19:30")
+        prefs.edit().putInt("outingStart", 8).putInt("outingEnd", 19).apply()
+        val city2 = Cities.list[1]
+        val full = metHours(date, 8..19)
+        val late = metHours(date, 19..23)
+        val target = ForecastTarget.widget(prefs, now)
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.sunnyCacheJson(), now-2000, now-2000)
+        ForecastStore.save(prefs, city, ForecastSource.BACKUP, late, now-1000, now-1000)
+        assertEquals(ForecastSource.PRIMARY, ForecastStore.latest(prefs, city, now, target)!!.source)
+        ForecastStore.save(prefs, city2, ForecastSource.BACKUP, full, now-2000, now-2000)
+        ForecastStore.save(prefs, city2, ForecastSource.BACKUP, late, now-1000, now-1000)
+        assertEquals(now-2000, ForecastStore.latest(prefs, city2, now, target)!!.fetchedAt)
+    }
+
+    @Test fun workerDiscardsWrongDayAndFallsBackToAvailablePartialHours() {
+        val now = at(date, "19:30")
+        val observed = mutableListOf<ForecastSource>()
+        assertTrue(WidgetRefreshWorker.refreshForecast(prefs, city, { false }, { now }) {
+            observed += it
+            if (it == ForecastSource.PRIMARY) ScreenshotSupport.onDate(ScreenshotSupport.sunnyCacheJson(), date.minusDays(4))
+            else metHours(date, 20..23)
+        })
+        assertEquals(ForecastSource.entries.toList(), observed)
+        assertFalse(prefs.contains("cache_大阪"))
+        val snapshot = WidgetSnapshot.load(app, now)!!
+        assertEquals(now, snapshot.updatedAt)
+        assertEquals("予報不足", snapshot.umbrella)
+    }
+
     @Test fun workerTriesBackupAndPreservesCacheWhenOfflineOrCancelled() {
-        val backup = javaClass.getResourceAsStream("/met_complete_sample.json")!!.bufferedReader().use { it.readText() }
+        val now = at(date, "08:00")
+        val backup = metHours(date, 7..22)
         val calls = mutableListOf<ForecastSource>()
-        assertTrue(WidgetRefreshWorker.refreshForecast(prefs, city, { false }) {
+        assertTrue(WidgetRefreshWorker.refreshForecast(prefs, city, { false }, { now }) {
             calls += it
             if (it == ForecastSource.PRIMARY) error("primary unavailable")
             backup
@@ -76,13 +121,73 @@ class WidgetForecastTest {
         assertEquals(listOf(ForecastSource.PRIMARY, ForecastSource.BACKUP), calls)
         val timestamp = prefs.getLong("metcache_at_大阪", 0L)
         assertTrue(timestamp > 0)
-        assertFalse(WidgetRefreshWorker.refreshForecast(prefs, city, { false }) { error("offline") })
+        assertFalse(WidgetRefreshWorker.refreshForecast(prefs, city, { false }, { now }) { error("offline") })
         assertEquals(timestamp, prefs.getLong("metcache_at_大阪", 0L))
         var cancelled = false
-        assertFalse(WidgetRefreshWorker.refreshForecast(prefs, city, { cancelled }) {
+        assertFalse(WidgetRefreshWorker.refreshForecast(prefs, city, { cancelled }, { now }) {
             cancelled = true
             ScreenshotSupport.sunnyCacheJson()
         })
         assertFalse(prefs.contains("cache_大阪"))
+    }
+
+    @Test fun foregroundActivityShowsNewlyStoredWeatherWithoutStartingAnotherFetch() {
+        ScreenshotSupport.repinClock()
+        ScreenshotSupport.seedSunnyCache(app)
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            ScreenshotSupport.awaitSettled(activity)
+            val generation = MainActivity::class.java.getDeclaredField("loadGeneration").apply { isAccessible = true }
+            val initial = generation.getInt(activity)
+            val fetched = System.currentTimeMillis()
+            ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "傘がいる"))
+            assertEquals(initial, generation.getInt(activity))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun singlePeriodicRequestIsCancelledWhenLastWidgetIsDisabled() {
+        val manager = androidx.work.WorkManager.getInstance(app)
+        val provider = TenkiWidgetProvider()
+        provider.onEnabled(app)
+        WidgetRefreshWorker.schedule(app)
+        fun infos() = manager.getWorkInfosForUniqueWork(WidgetRefreshWorker.PERIODIC)
+            .get(10, java.util.concurrent.TimeUnit.SECONDS)
+        val scheduled = infos().filterNot { it.state.isFinished }
+        assertEquals(1, scheduled.size)
+        assertEquals(androidx.work.NetworkType.CONNECTED, scheduled.single().constraints.requiredNetworkType)
+        assertEquals(ForecastStore.REFRESH_MS, scheduled.single().periodicityInfo!!.repeatIntervalMillis)
+        provider.onDisabled(app)
+        assertTrue(infos().all { it.state.isFinished })
+    }
+
+    @Test fun smallestWidgetShowsTheEndOfAllThreeAnswerLines() {
+        val now = System.currentTimeMillis()
+        val localDate = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
+        val body = ScreenshotSupport.onDate(ScreenshotSupport.longestCacheJson(), localDate)
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body, now, now)
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 110)
+        })
+        TenkiWidgetProvider.requestUpdate(app)
+        val view = host.getViewFor(id)
+        fun px(dp: Int) = (dp * app.resources.displayMetrics.density).toInt()
+        fun exactdp(dp: Int) = android.view.View.MeasureSpec.makeMeasureSpec(px(dp), android.view.View.MeasureSpec.EXACTLY)
+        view.measure(exactdp(180), exactdp(110))
+        view.layout(0, 0, px(180), px(110))
+        val answers = view.findViewById<android.widget.TextView>(R.id.widget_answers)
+        assertEquals(3, answers.layout.lineCount)
+        val bounds = android.graphics.Rect()
+        assertTrue(answers.getLocalVisibleRect(bounds))
+        assertTrue("last answer is clipped: $bounds", bounds.bottom >= answers.compoundPaddingTop + answers.layout.getLineBottom(2))
+        assertEquals(android.view.View.GONE, view.findViewById<android.view.View>(R.id.widget_person).visibility)
     }
 }

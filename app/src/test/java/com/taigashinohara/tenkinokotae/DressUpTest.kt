@@ -25,6 +25,12 @@ import org.robolectric.shadows.ShadowAlertDialog
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w320dp-h640dp-xhdpi")
 class DressUpTest {
+    @org.junit.Before fun initializeWidgetScheduler() {
+        androidx.startup.AppInitializer.getInstance(app)
+            .initializeComponent(androidx.work.WorkManagerInitializer::class.java)
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication()
 
     @Test fun eachSlotCanFollowTheWeatherIndependently() {
@@ -140,11 +146,9 @@ class DressUpTest {
         val body = ScreenshotSupport.weatherCacheJson(
             code = 0, prob = 0, prec = 0.0, base = 24.0, amp = 0.0, uvPeak = 1.0,
             dailyMax = List(3) { 24.0 }, dailyMin = List(3) { 24.0 }, dailyUv = List(3) { 1.0 }
-        ).replace(Regex("""\d{4}-\d{2}-\d{2}""")) {
-            val offset = java.time.temporal.ChronoUnit.DAYS.between(ScreenshotSupport.today(), java.time.LocalDate.parse(it.value))
-            today.plusDays(offset).toString()
-        }
-        ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY, body, now, now)
+        )
+        ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
+            ScreenshotSupport.onDate(body, today), now, now)
         val manager = AppWidgetManager.getInstance(app)
         val widget = shadowOf(manager)
         val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)

@@ -341,7 +341,7 @@ class MainActivity : Activity() {
      * cards' icons. The day's color （その日の色） retired from
      * these roles with the redesign — the mock's world is navy on
      * sky throughout — and survives only as the widget headline's
-     * color (the snapshot's accentDark, via [toneFor]).
+     * color (the widget’s accentDark).
      */
     private val accent: Int
         get() = if (isDark) rgb(0xA9, 0xC8, 0xF5) else rgb(0x1E, 0x2C, 0x5F)
@@ -886,6 +886,24 @@ class MainActivity : Activity() {
     private var lastNight = false
     private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val checkTime = Runnable { checkForecastTime() }
+    private val applySharedForecast = Runnable {
+        if (resumed && !loadInFlight) {
+            val previousTime = forecastFetchedAt
+            val previousSource = backupMode
+            if (showCachedForecast(city()) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
+                staleCache = false
+                forecastError = null
+                if (currentTab != 2) showScreen(currentTab)
+            }
+        }
+    }
+    private val cacheListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val name = city().name
+        if (key == "cache_at_$name" || key == "metcache_at_$name") {
+            clockHandler.removeCallbacks(applySharedForecast)
+            clockHandler.post(applySharedForecast)
+        }
+    }
     /**
      * A load generation is still fetching (FETCH_REVIEW #2): plain
      * loadWeather calls (the error screen's retry button) are ignored
@@ -1043,15 +1061,8 @@ class MainActivity : Activity() {
         if (::skyView.isInitialized) {
             applyBackground()
             applySkyMotion()
-            // A launcher refresh may have finished while this activity was stopped.
-            if (!loadInFlight) {
-                val previous = forecastFetchedAt
-                if (showCachedForecast(city()) && forecastFetchedAt != previous) {
-                    staleCache = false
-                    forecastError = null
-                    showScreen(currentTab)
-                }
-            }
+            prefs.registerOnSharedPreferenceChangeListener(cacheListener)
+            applySharedForecast.run()
             checkForecastTime()
         }
     }
@@ -1090,6 +1101,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        prefs.unregisterOnSharedPreferenceChangeListener(cacheListener)
+        clockHandler.removeCallbacks(applySharedForecast)
         clockHandler.removeCallbacks(checkTime)
         if (::skyView.isInitialized) skyView.stopAnimation()
         super.onPause()
@@ -1207,11 +1220,18 @@ class MainActivity : Activity() {
     }
 
     private fun showCachedForecast(target: City): Boolean {
-        val record = ForecastStore.latest(prefs, target, System.currentTimeMillis()) ?: return false
+        val now = System.currentTimeMillis()
+        val active = ForecastTarget.widget(prefs, nowMillis())
+        val date = if (!homeManualToday && active.date == todayTokyo() && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR)
+            active.date.plusDays(1) else active.date
+        val record = ForecastStore.latest(prefs, target, now, active.copy(date = date))
+            ?: ForecastStore.latest(prefs, target, now) ?: return false
         forecast = record.forecast
         forecastFetchedAt = record.fetchedAt
         backupMode = record.source == ForecastSource.BACKUP
-        backupYesterday = if (backupMode) yesterdayFromOpenMeteoCache(target) else null
+        backupYesterday = if (backupMode) {
+            ForecastStore.previousDay(prefs, target, todayTokyo(), System.currentTimeMillis())
+        } else null
         return true
     }
 
@@ -1404,18 +1424,6 @@ class MainActivity : Activity() {
         }
         if (primaryError == null) primaryError = primaryErr.get()
         finishWithFailure()
-    }
-
-    /** Yesterday's forecast from the cached Open-Meteo response, if still usable. */
-    private fun yesterdayFromOpenMeteoCache(target: City): DayForecast? {
-        val cached = prefs.getString("cache_${target.name}", null) ?: return null
-        val cachedAt = prefs.getLong("cache_at_${target.name}", 0L)
-        if (System.currentTimeMillis() - cachedAt >= 72 * 60 * 60 * 1000L) return null
-        return try {
-            WeatherApi.parse(org.json.JSONObject(cached)).day(shiftedStr(-1))
-        } catch (e: Exception) {
-            null
-        }
     }
 
     private fun todayStr(): String =

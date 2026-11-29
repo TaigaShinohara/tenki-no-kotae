@@ -56,21 +56,25 @@ class WidgetRefreshWorker(context: Context, parameters: WorkerParameters) : Work
 
         internal fun refreshForecast(
             prefs: android.content.SharedPreferences, city: City,
-            cancelled: () -> Boolean, fetch: (ForecastSource) -> String
+            cancelled: () -> Boolean, clock: () -> Long = System::currentTimeMillis, fetch: (ForecastSource) -> String
         ): Boolean {
-            val requestedAt = System.currentTimeMillis()
+            val requestedAt = clock()
+            var hasUsable = false
             for (source in ForecastSource.entries) {
                 if (cancelled()) return false
                 try {
                     val body = fetch(source)
                     if (cancelled()) return false
-                    ForecastStore.save(prefs, city, source, body, requestedAt, System.currentTimeMillis())
-                    return true
+                    val fetchedAt = clock()
+                    val target = ForecastTarget.widget(prefs, fetchedAt)
+                    val record = ForecastStore.save(prefs, city, source, body, requestedAt, fetchedAt, target)
+                    hasUsable = true
+                    if (target.score(record.forecast) == target.completeScore) return true
                 } catch (_: Exception) {
                     if (cancelled()) return false
                 }
             }
-            return false
+            return hasUsable
         }
 
         internal fun installed(context: Context): Boolean = AppWidgetManager.getInstance(context)
