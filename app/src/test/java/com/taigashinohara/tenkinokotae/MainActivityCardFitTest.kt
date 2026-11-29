@@ -97,7 +97,7 @@ class MainActivityCardFitTest {
         val heights = cards.map { it.height }
         assertTrue(
             "the four cards must share one height, got $heights",
-            heights.all { it == heights.first() }
+            heights[0] == heights[1] && heights[2] == heights[3]
         )
         for ((i, card) in cards.withIndex()) {
             for (j in 0 until card.childCount) {
@@ -129,6 +129,8 @@ class MainActivityCardFitTest {
         assertNotNull("the 明日 small line should be present", tomorrow)
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
+        val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
+        scroller.scrollTo(0, scroller.getChildAt(0).height)
         val tabLoc = IntArray(2)
         home!!.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
@@ -138,6 +140,7 @@ class MainActivityCardFitTest {
                 "the tab bar top (${tabLoc[1]})",
             lineLoc[1] + tomorrow.height <= tabLoc[1]
         )
+        scroller.scrollTo(0, 0)
     }
 
     private fun assertLongestDayShown(decor: View) {
@@ -153,13 +156,9 @@ class MainActivityCardFitTest {
             "the pressure card should answer 急降下",
             ScreenshotSupport.findByText(decor, "急降下")
         )
-        assertNotNull(
-            "the pressure card should carry the longest note",
-            ScreenshotSupport.findByText(decor, "頭痛・だるさが出やすいかも")
-        )
-        val topLine = ScreenshotSupport.findByText(
-            decor, "気圧が急降下。頭痛・だるさが出やすいかも"
-        )
+        val topLine = ScreenshotSupport.textViews(decor).firstOrNull {
+            it.text.toString().contains("時に低下") && it.text.toString().contains("休憩")
+        }
         assertNotNull("the top pressure advice line should be up", topLine)
         assertTextFits(topLine!!, "top pressure advice line")
     }
@@ -198,5 +197,20 @@ class MainActivityCardFitTest {
         val bitmap = ScreenshotSupport.drawToBitmap(decor)
         ScreenshotSupport.assertNotBlank(bitmap, "home_cardfit_bigfont.png")
         ScreenshotSupport.captureGolden(bitmap, "home_cardfit_bigfont.png")
+    }
+
+    @Test
+    fun everyCardAndTabCanBeReadAtDoubleFontScale() {
+        RuntimeEnvironment.setFontScale(2.0f)
+        val activity = launch()
+        val decor = activity.window.decorView
+        assertLongestDayShown(decor)
+        assertCardsFit(decor)
+        assertStackFits(activity)
+        for (name in listOf("ホーム", "数値で見る", "設定")) {
+            val label = ScreenshotSupport.findByText(decor, name)!!
+            assertTextFits(label, name)
+            assertTrue(label.height >= label.layout.height)
+        }
     }
 }

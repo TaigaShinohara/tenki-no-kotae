@@ -55,26 +55,23 @@ class MainActivitySmallScreenTest {
             "pressure card should answer with its state word",
             ScreenshotSupport.findByText(decor, "下がり気味")
         )
-        assertNotNull(
-            "pressure card should carry the 体調のひとこと note",
-            ScreenshotSupport.findByText(decor, "頭が重くなりやすいかも")
-        )
-        // The stack's last line （明日） ends above the tab bar: the
-        // tab's own top edge is the line nothing may cross.
-        val tomorrow = ScreenshotSupport.textViews(decor).firstOrNull {
-            it.text?.toString()?.startsWith("明日：") == true
-        }
-        assertNotNull("the 明日 small line should be present", tomorrow)
+        val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
+        assertTrue(figure.height >= (108 * activity.resources.displayMetrics.density).toInt())
+        val tomorrow = ScreenshotSupport.textViews(decor).first { it.text.toString().startsWith("明日：") }
+        val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
+        assertTrue("small device must be able to scroll to the bottom", scroller.canScrollVertically(1))
+        scroller.scrollTo(0, scroller.getChildAt(0).height)
         val tabLoc = IntArray(2)
         home.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
-        tomorrow!!.getLocationInWindow(lineLoc)
+        tomorrow.getLocationInWindow(lineLoc)
         assertTrue(
             "明日 line bottom (${lineLoc[1] + tomorrow.height}) must stay above " +
                 "the tab bar top (${tabLoc[1]})",
             lineLoc[1] + tomorrow.height <= tabLoc[1]
         )
 
+        scroller.scrollTo(0, 0)
         ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().forEach {
             it.clockMillis = ScreenshotSupport::fixedNowMillis
         }

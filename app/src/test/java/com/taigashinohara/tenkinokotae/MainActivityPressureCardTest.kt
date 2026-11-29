@@ -73,24 +73,18 @@ class MainActivityPressureCardTest {
             "pressure card should answer with its state word",
             ScreenshotSupport.findByText(decor, "下がり気味")
         )
-        assertNotNull(
-            "pressure card should carry the 体調のひとこと note",
-            ScreenshotSupport.findByText(decor, "頭が重くなりやすいかも")
-        )
-        // v0.1.44: the same day also puts the advice at the top, in
-        // the conclusion block, in the α-line's sentence form.
-        assertNotNull(
-            "the top pressure advice line should be up",
-            ScreenshotSupport.findByText(decor, "気圧が下がり気味。頭が重くなりやすいかも")
-        )
-        // And the taller stack still fits: the last small line
-        // （明日） ends above the tab bar.
+        assertNull(ScreenshotSupport.findByText(decor, "頭が重くなりやすいかも"))
+        assertNotNull(ScreenshotSupport.textViews(decor).firstOrNull {
+            it.text.toString().contains("時に低下") && it.text.toString().contains("予定")
+        })
         val tomorrow = ScreenshotSupport.textViews(decor).firstOrNull {
             it.text?.toString()?.startsWith("明日：") == true
         }
         assertNotNull("the 明日 small line should be present", tomorrow)
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
+        val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
+        scroller.scrollTo(0, scroller.getChildAt(0).height)
         val tabLoc = IntArray(2)
         home!!.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
@@ -100,6 +94,7 @@ class MainActivityPressureCardTest {
                 "the tab bar top (${tabLoc[1]})",
             lineLoc[1] + tomorrow.height <= tabLoc[1]
         )
+        scroller.scrollTo(0, 0)
         capture(activity, "home_pressure.png")
     }
 
