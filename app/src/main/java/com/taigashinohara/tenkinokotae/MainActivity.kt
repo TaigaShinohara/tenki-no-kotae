@@ -736,7 +736,7 @@ class MainActivity : Activity() {
 
         /** Today in Asia/Tokyo, as read through the [nowMillis] seam. */
         internal fun todayTokyo(): LocalDate =
-            LocalDate.ofInstant(Instant.ofEpochMilli(nowMillis()), ZoneId.of("Asia/Tokyo"))
+            Instant.ofEpochMilli(nowMillis()).atZone(ZoneId.of("Asia/Tokyo")).toLocalDate()
     }
 
     private fun nowMinutesFloat(): Float {
@@ -2543,7 +2543,7 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         person.contentDescription = buildString {
             append("${dispWord}の服装：").append(clothing.title)
-            if (personSpec.base == PersonBase.RAINCOAT) append("、レインコートを着ている")
+            if (personSpec.raincoat) append("、レインコートを着ている")
             when (personSpec.held) {
                 PersonHeld.OPEN -> append("、傘を持っている")
                 PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
@@ -3562,7 +3562,7 @@ class MainActivity : Activity() {
         ) { testOutfit = it - 1; showPersonTest() }
 
         label("頭")
-        if (spec.base == PersonBase.RAINCOAT) {
+        if (spec.raincoat) {
             col.addView(sectionDesc("レインコートのフードをかぶります"))
         } else {
             control(listOf("自動", "なし", "帽子", "ニット帽"), testHead + 1) {
@@ -3616,7 +3616,6 @@ class MainActivity : Activity() {
         if (testOutfit >= 0) {
             val raincoat = testOutfit == 7
             val r = if (raincoat) autoRank else testOutfit
-            val (base, top) = PersonFigure.outfitFor(r, raincoat)
             // The outfit-linked elements are re-derived from the
             // picked outfit (v0.1.20), not inherited from the day's
             // auto spec — a hand-picked summer outfit no longer
@@ -3627,7 +3626,7 @@ class MainActivity : Activity() {
             val linked = PersonFigure.outfitLinked(r, raincoat)
             s = s.copy(
                 garment = PersonFigure.garmentOf(r),
-                base = base, top = top,
+                raincoat = raincoat,
                 neck = linked.neck,
                 mittens = linked.mittens,
                 shiver = linked.shiver,

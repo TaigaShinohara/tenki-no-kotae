@@ -48,7 +48,7 @@ class PersonFigureScreenshotTest {
     fun parasol_rank5_portrait() {
         val spec = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, uvMax = 9.0)
         assertEquals(PersonHeld.PARASOL, spec.held)
-        assertEquals(PersonBase.RANK5_PORTRAIT, spec.base)
+        assertEquals(PersonGarment.COAT_SCARF, spec.garment)
         render(spec, "figure_parasol_rank5.png")
     }
 
@@ -87,16 +87,34 @@ class PersonFigureScreenshotTest {
     fun raincoat_rank3() {
         // Ranks 2..4 on a 傘がいる day wear the raincoat outfit.
         val spec = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, uvMax = 1.0)
-        assertEquals(PersonBase.RAINCOAT, spec.base)
+        assertEquals(true, spec.raincoat)
         assertEquals(PersonHeld.OPEN, spec.held)
         render(spec, "figure_raincoat_rank3.png")
     }
 
     @Test
     fun uchiwa_rank0() {
-        // The program-drawn fan rebuilt in v0.1.31.
+        // The fan handle must meet the short-sleeved arm at its grip.
         val spec = PersonFigure.spec(0, Rules.UmbrellaLevel.NONE, uvMax = 3.0)
         assertEquals(PersonHeld.UCHIWA, spec.held)
         render(spec, "figure_uchiwa_rank0.png")
+    }
+
+    @Test
+    fun coatWithoutScarf() {
+        render(PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 1.0).copy(neck = PersonNeck.NONE),
+            "figure_coat_without_scarf.png")
+    }
+
+    @Test
+    fun downWithTowel() {
+        render(PersonFigure.spec(6, Rules.UmbrellaLevel.NEED, 1.0, snow = true)
+            .copy(neck = PersonNeck.TOWEL), "figure_down_towel.png")
+    }
+
+    @Test
+    fun hoodWithScarf() {
+        render(PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0).copy(neck = PersonNeck.MUFFLER),
+            "figure_hood_scarf.png")
     }
 }
