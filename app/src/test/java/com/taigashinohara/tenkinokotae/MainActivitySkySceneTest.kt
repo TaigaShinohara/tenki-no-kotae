@@ -111,7 +111,10 @@ class MainActivitySkySceneTest {
             activity, "home_scene_darkui_rain.png", "scene_darkui_day_rain.png",
             ScreenshotSupport::fixedAfternoonMillis
         )
-        val topLum = listOf(0.25f, 0.5f, 0.75f).map { lumAt(bmp, it, 0.05f) }.average()
+        // Sample the sky margins. The date selector covers the middle of the header.
+        val topLum = listOf(0.015f, 0.985f).flatMap { x ->
+            listOf(0.05f, 0.08f, 0.12f).map { y -> lumAt(bmp, x, y) }
+        }.average()
         assertTrue(
             "dark uiMode at 14:29 must show the light sky (top luminance $topLum)",
             topLum > 0.25
@@ -167,7 +170,10 @@ class MainActivitySkySceneTest {
             activity, "home_scene_night_rain.png", "scene_lightui_night_rain.png",
             ScreenshotSupport::fixedNightMillis
         )
-        val topLum = listOf(0.25f, 0.5f, 0.75f).map { lumAt(bmp, it, 0.05f) }.average()
+        // Sample the sky margins. The date selector covers the middle of the header.
+        val topLum = listOf(0.015f, 0.985f).flatMap { x ->
+            listOf(0.05f, 0.08f, 0.12f).map { y -> lumAt(bmp, x, y) }
+        }.average()
         assertTrue(
             "light uiMode at 20:00 must show the dark sky (top luminance $topLum)",
             topLum < 0.10

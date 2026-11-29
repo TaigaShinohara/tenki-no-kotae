@@ -2610,7 +2610,8 @@ class MainActivity : Activity() {
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
-        if (tomorrowMode) {
+        addLine(smallLine(IconKind.MOON, "帰り", advice.returnLine, ink))
+        if (tomorrowMode && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR) {
             val tonight = outingAdvice(f, calendarDate, hours, feelOffset())
             if (nowHourTokyo() <= hours.end) {
                 val nightText = if (tonight.returnLine.startsWith("帰り：")) {
@@ -2619,7 +2620,6 @@ class MainActivity : Activity() {
                 addLine(smallLine(IconKind.MOON, "今夜", nightText, sub))
             }
         } else {
-            addLine(smallLine(IconKind.MOON, "帰り", advice.returnLine, ink))
             if (tomorrow != null && date == calendarDate) {
                 val next = outingAdvice(f, tomorrowDate, hours, feelOffset(), "今日")
                 addLine(smallLine(IconKind.SUN, "明日", "明日：" + (next.umbrella?.title ?: "雨の予報が不足"), sub))
