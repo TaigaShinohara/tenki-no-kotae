@@ -154,6 +154,28 @@ class DressUpTest {
         }
     }
 
+    @Test fun dressUpIsAccessibleBeforeTheFirstForecastArrives() {
+        ScreenshotSupport.repinClock()
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val activity = controller.get()
+        val decor = activity.window.decorView
+        ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
+        controller.start().resume().visible()
+        ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.performClick()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        val controls = ScreenshotSupport.allViews(dialog.window!!.decorView)
+        val hair = controls.filterIsInstance<Spinner>().single { it.prompt == "髪型（帽子なし）" }
+        hair.setSelection(DressHair.RAINDROP.ordinal)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(DressHair.RAINDROP, controls.filterIsInstance<PersonView>().single().spec.visibleHair)
+        assertEquals(DressHair.RAINDROP, DressUp.load(app).hair)
+
+        ScreenshotSupport.awaitSettled(activity)
+        dialog.dismiss()
+        assertTrue(ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.isShown)
+    }
+
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
         ScreenshotSupport.repinClock()
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
