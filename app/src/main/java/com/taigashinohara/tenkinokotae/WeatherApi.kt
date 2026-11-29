@@ -384,7 +384,7 @@ object WeatherApi {
                 weatherCode = hCode.optInt(i, 0),
                 pressure = hPres.optDouble(i, Double.NaN),
                 wind = hWind.optDouble(i, Double.NaN) * windScale,
-                humidity = hHum.optDouble(i, 0.0).toInt(),
+                humidity = hHum.optInt(i, -1),
                 uv = hUv?.optDouble(i, Double.NaN) ?: Double.NaN
             )
             hoursByDate.getOrPut(date) { mutableListOf() }.add(entry)
