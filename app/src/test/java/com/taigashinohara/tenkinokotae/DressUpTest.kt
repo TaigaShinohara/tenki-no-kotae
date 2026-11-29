@@ -135,14 +135,21 @@ class DressUpTest {
     }
 
     @Test fun widgetUsesSavedHairOnAHatlessDay() {
-        WidgetSnapshot.save(app, WidgetSnapshot.Data(
-            city = "大阪", headline = "晴れ", clothing = "シャツ", umbrella = "不要", sunscreen = "不要",
-            rank = 1, umbrellaLevel = Rules.UmbrellaLevel.NONE.name, uvMax = 1.0, accentDark = 0, updatedAt = 0L
-        ))
+        val now = System.currentTimeMillis()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
+        val body = ScreenshotSupport.weatherCacheJson(
+            code = 0, prob = 0, prec = 0.0, base = 24.0, amp = 0.0, uvPeak = 1.0,
+            dailyMax = List(3) { 24.0 }, dailyMin = List(3) { 24.0 }, dailyUv = List(3) { 1.0 }
+        ).replace(Regex("""\d{4}-\d{2}-\d{2}""")) {
+            val offset = java.time.temporal.ChronoUnit.DAYS.between(ScreenshotSupport.today(), java.time.LocalDate.parse(it.value))
+            today.plusDays(offset).toString()
+        }
+        ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY, body, now, now)
         val manager = AppWidgetManager.getInstance(app)
         val widget = shadowOf(manager)
         val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
-        val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 1.0)
+        val base = WidgetSnapshot.load(app, now)!!.figure!!
+        assertEquals(PersonHead.NONE, base.visibleHead)
         for (hair in DressHair.entries) {
             DressUp(hair = hair).save(app)
             TenkiWidgetProvider.requestUpdate(app)
