@@ -32,7 +32,7 @@ enum class DressScarf(val label: String, val art: Int = 0) {
 enum class DressHair(val label: String, val art: Int = 0, val left: Float = 0f, val top: Float = 0f) {
     ORIGINAL("いつもの髪型"),
     CUMULUS("入道雲リーゼント", R.drawable.hair_cumulus, -196f, -6f),
-    RAINDROP("雨だれボブ", R.drawable.hair_raindrop, -152f, 11f),
+    RAINDROP("雨だれボブ", R.drawable.hair_raindrop, -138f, 82f),
     CYCLONE("台風の目", R.drawable.hair_cyclone, -232f, -3f),
     GALE("風速30メートル", R.drawable.hair_gale, -138f, 21f)
 }
