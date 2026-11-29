@@ -81,7 +81,7 @@ private enum class Cut(val sleeve: Int, val seam: Float, val hem: Float, val fla
 }
 
 private class Figure(private val canvas: Canvas, private val spec: PersonSpec, private val bitmap: (Int) -> Bitmap) {
-    private val rain = spec.raincoat
+    private val rain = spec.wearsRaincoat
     private val cut = if (rain) Cut.RAIN else when (spec.garment) {
         PersonGarment.TEE_SHORTS -> Cut.TEE
         PersonGarment.SHIRT -> Cut.SHIRT
@@ -102,8 +102,10 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
 
     fun draw() {
         if (umbrella) umbrella()
-        val source = bitmap(if (rain) R.drawable.outfit_raincoat else PersonFigure.art(spec.garment).resource)
-        if (winter) {
+        val source = bitmap(if (spec.raincoat) R.drawable.outfit_raincoat else PersonFigure.art(spec.garment).resource)
+        if (spec.top != DressTop.AUTO) {
+            dressBody(source)
+        } else if (winter) {
             winterBody(source)
         } else if (spec.held == PersonHeld.NONE) {
             portrait(source)
@@ -167,6 +169,55 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
 
     private fun portrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
 
+    private fun dressBody(source: Bitmap) {
+        val summer = cut == Cut.TEE
+        val base = bitmap(if (summer) R.drawable.person_rank0 else R.drawable.person_rank1)
+        // Keep the weather outfit's footwear below the hem of its original long coat.
+        val shoeTop = when {
+            spec.raincoat -> 845f
+            cut == Cut.DOWN -> 893f
+            cut == Cut.WOOL -> 875f
+            cut == Cut.OVERCOAT -> 910f
+            else -> 1024f
+        }
+        // The shorts and trousers share a waist. Crop the original resting hands out of the hips.
+        fill(path {
+            moveTo(-86f, 615f); lineTo(86f, 615f); lineTo(87f, 654f); lineTo(-88f, 654f); close()
+        }, 0xff202361.toInt())
+        saved {
+            canvas.clipPath(path {
+                moveTo(-90f, 642f); lineTo(88f, 642f); lineTo(87f, 684f)
+                lineTo(145f, 912f); lineTo(145f, 1024f); lineTo(-145f, 1024f)
+                lineTo(-145f, 912f); lineTo(-90f, 684f); close()
+            })
+            canvas.clipRect(-145f, 642f, 145f, shoeTop)
+            portrait(base)
+        }
+        if (shoeTop < 1024f) saved {
+            canvas.clipRect(-145f, shoeTop, 145f, 1024f)
+            portrait(source)
+        }
+        saved {
+            canvas.clipRect(-205f, 0f, 205f, 326f)
+            portrait(base)
+        }
+        fill(path {
+            moveTo(-24f, 318f); lineTo(-24f, 347f); quadTo(0f, 365f, 24f, 347f)
+            lineTo(24f, 318f); close()
+        }, skin)
+        hand(-122f, 648f, gripping = false)
+        if (spec.held == PersonHeld.NONE) hand(122f, 648f, gripping = false)
+        // Each sleeve pose is cut from the same garment and ends at the held item's wrist.
+        val top = spec.top
+        val art = when {
+            umbrella -> top.open
+            spec.held != PersonHeld.NONE -> top.carry
+            else -> top.rest
+        }
+        image(bitmap(art), -202f, 299f, 404f, 370f)
+        shiver()
+    }
+
     private fun winterBody(source: Bitmap) {
         // The trouser and boot silhouettes are retained; exclude the old gloves and baked-in chills.
         saved {
@@ -210,6 +261,10 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
         }, skin)
         image(bitmap(if (down) R.drawable.down_front else R.drawable.coat_front),
             -half, 318f, half * 2, cut.hem - 318f)
+        shiver()
+    }
+
+    private fun shiver() {
         if (spec.shiver) {
             for (side in listOf(-1f, 1f)) saved {
                 canvas.scale(side, 1f)
@@ -290,6 +345,13 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
         saved {
             canvas.translate(0f, if (rain) 351f else 322f)
             if (rain) canvas.scale(0.91f, 0.89f)
+            if (spec.scarf.art != 0) {
+                val knit = bitmap(spec.scarf.art)
+                val height = 220f
+                val width = knit.width * height / knit.height
+                image(knit, -width / 2, -19f, width, height)
+                return@saved
+            }
             if (towel) {
                 val fabric = 0xffe5eff5.toInt()
                 val fold = 0xffa9bfce.toInt()

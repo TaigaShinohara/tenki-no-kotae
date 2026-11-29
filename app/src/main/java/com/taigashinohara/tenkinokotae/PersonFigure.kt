@@ -50,11 +50,15 @@ data class PersonSpec(
     val mask: Boolean,
     val sunglasses: Boolean,
     val mittens: Boolean,
-    val held: PersonHeld
+    val held: PersonHeld,
+    val top: DressTop = DressTop.AUTO,
+    val scarf: DressScarf = DressScarf.AUTO
 ) {
+    val wearsRaincoat: Boolean get() = raincoat && top == DressTop.AUTO
+
     /** The raincoat's hood already covers the head. */
     val visibleHead: PersonHead
-        get() = if (raincoat) PersonHead.NONE else head
+        get() = if (wearsRaincoat) PersonHead.NONE else head
 }
 
 object PersonFigure {
@@ -262,8 +266,14 @@ object PersonFigure {
  */
 class PersonView(
     ctx: Context,
-    private val spec: PersonSpec
+    spec: PersonSpec
 ) : View(ctx) {
+    internal var spec = spec
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return

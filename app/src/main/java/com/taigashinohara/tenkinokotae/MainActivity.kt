@@ -2499,12 +2499,12 @@ class MainActivity : Activity() {
         // of the height budget, so the spec comes before the sizing.
         // Night mode dresses the person for the displayed day —
         // tomorrow (v0.1.36).
-        val personSpec = PersonFigure.spec(
+        val personSpec = DressUp.load(this).wear(PersonFigure.spec(
             clothing.rank, umb.level, disp.uvMax,
             snow = disp.hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
             daytimeFeelAvg = Rules.daytimeFeelAvg(disp),
             daytimeHumidityAvg = Rules.daytimeHumidityAvg(disp)
-        )
+        ))
         // The card grid's shared sizes and line counts (v0.1.43;
         // fitted sizes since v0.1.44): the four answers measured
         // together at the day's fitted answer size, and the
@@ -2542,8 +2542,9 @@ class MainActivity : Activity() {
         }
         val person = PersonView(this, personSpec)
         person.contentDescription = buildString {
-            append("${dispWord}の服装：").append(clothing.title)
-            if (personSpec.raincoat) append("、レインコートを着ている")
+            append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothing.title else personSpec.top.label)
+            if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
+            if (personSpec.wearsRaincoat) append("、レインコートを着ている")
             when (personSpec.held) {
                 PersonHeld.OPEN -> append("、傘を持っている")
                 PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
@@ -3458,6 +3459,16 @@ class MainActivity : Activity() {
             }
         ))
 
+        col.addView(sectionLabel("着せ替え", IconKind.TEE))
+        col.addView(sectionCard(primaryButton("服とマフラーを選ぶ") {
+            val today = forecast?.day(todayStr())
+            val tomorrow = forecast?.day(shiftedStr(1))
+            val displayTomorrow = Rules.resolveHomeDay(nowHourTokyo(), homeManualToday,
+                tomorrow?.hours?.isNotEmpty() == true) == Rules.HomeDay.TOMORROW
+            val day = if (displayTomorrow) tomorrow else today
+            showDressUp(this, previewWeather(day, day?.let { Rules.clothing(it, feelOffset()).rank } ?: 3))
+        }))
+
         // 見た目テスト (v0.1.19): the layered person's parts can be
         // tried out by hand — the user's ask when the parts system
         // landed (「テスト用に見た目を切り替えれる画面も作って
@@ -3485,6 +3496,15 @@ class MainActivity : Activity() {
         content.addView(scrollOf(col))
     }
 
+    private fun previewWeather(today: DayForecast?, autoRank: Int) = PersonFigure.spec(
+        autoRank,
+        today?.let { Rules.umbrella(it).level } ?: Rules.UmbrellaLevel.NONE,
+        today?.uvMax ?: 0.0,
+        snow = today?.hours?.any { it.weatherCode in PersonFigure.SNOW_CODES } ?: false,
+        daytimeFeelAvg = today?.let { Rules.daytimeFeelAvg(it) },
+        daytimeHumidityAvg = today?.let { Rules.daytimeHumidityAvg(it) }
+    )
+
     /**
      * 見た目テスト (v0.1.19): a sandbox for the layered person. The
      * top half is the day's sky (its time of day switchable) with the
@@ -3498,14 +3518,7 @@ class MainActivity : Activity() {
     private fun showPersonTest() {
         val today = forecast?.day(todayStr())
         val autoRank = today?.let { Rules.clothing(it, feelOffset()).rank } ?: 3
-        val auto = PersonFigure.spec(
-            autoRank,
-            today?.let { Rules.umbrella(it).level } ?: Rules.UmbrellaLevel.NONE,
-            today?.uvMax ?: 0.0,
-            snow = today?.hours?.any { it.weatherCode in PersonFigure.SNOW_CODES } ?: false,
-            daytimeFeelAvg = today?.let { Rules.daytimeFeelAvg(it) },
-            daytimeHumidityAvg = today?.let { Rules.daytimeHumidityAvg(it) }
-        )
+        val auto = previewWeather(today, autoRank)
         val spec = testSpec(auto, autoRank)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

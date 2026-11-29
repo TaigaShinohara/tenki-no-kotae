@@ -144,7 +144,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
         private val WIDGET_INK_DAY = Color.rgb(0x1E, 0x2C, 0x5F)
         private val WIDGET_SUB_DAY = Color.rgb(0x2E, 0x3C, 0x72)
 
-        /** Called by MainActivity right after a snapshot is saved. */
+        /** Refresh installed widgets after a weather or dress-up change. */
         fun requestUpdate(context: Context) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(
@@ -275,7 +275,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
         private fun personBitmap(context: Context, spec: PersonSpec): Bitmap {
             val bmp = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            PersonComposer.draw(canvas, context, spec, 0f, 0f, 192f, 384f)
+            PersonComposer.draw(canvas, context, DressUp.load(context).wear(spec), 0f, 0f, 192f, 384f)
             return bmp
         }
     }
