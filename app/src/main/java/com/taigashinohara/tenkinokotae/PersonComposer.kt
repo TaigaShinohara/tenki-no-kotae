@@ -46,6 +46,28 @@ private val ink = 0xff192052.toInt()
 private val skin = 0xffc3e9fb.toInt()
 private val glove = 0xff344b83.toInt()
 
+// Silhouette in person_rank5.png source pixels. The open neckline and the gap
+// between the two tails exclude the original skin, coat collar and buttons.
+private val woolOutline = Path().apply {
+    moveTo(153f, 305f)
+    quadTo(134f, 307f, 134f, 327f)
+    quadTo(123f, 343f, 134f, 356f)
+    cubicTo(125f, 379f, 113f, 433f, 117f, 462f)
+    quadTo(117f, 470f, 140f, 471f)
+    quadTo(155f, 474f, 167f, 471f)
+    quadTo(168f, 420f, 180f, 381f)
+    quadTo(201f, 385f, 222f, 381f)
+    cubicTo(237f, 427f, 240f, 486f, 235f, 537f)
+    quadTo(256f, 544f, 287f, 535f)
+    cubicTo(294f, 486f, 292f, 422f, 268f, 361f)
+    quadTo(284f, 342f, 271f, 326f)
+    quadTo(271f, 309f, 251f, 305f)
+    quadTo(243f, 305f, 232f, 314f)
+    quadTo(203f, 335f, 173f, 315f)
+    quadTo(163f, 307f, 153f, 305f)
+    close()
+}
+
 /** The inside edge of the resting sleeve is cut only when that arm changes pose. */
 private enum class Cut(val sleeve: Int, val seam: Float, val hem: Float, val flare: Float = 0f) {
     TEE(0xfffafbfc.toInt(), 88f, 638f),
@@ -265,12 +287,12 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
     private fun neck() {
         if (spec.neck == PersonNeck.NONE) return
         val towel = spec.neck == PersonNeck.TOWEL
-        val fabric = if (towel) 0xffe5eff5.toInt() else 0xff788ba5.toInt()
-        val fold = if (towel) 0xffa9bfce.toInt() else 0xff4b637d.toInt()
         saved {
             canvas.translate(0f, if (rain) 351f else 322f)
             if (rain) canvas.scale(0.91f, 0.89f)
             if (towel) {
+                val fabric = 0xffe5eff5.toInt()
+                val fold = 0xffa9bfce.toInt()
                 // An open towel hangs from the shoulders; leave the collar visible between its ends.
                 for (side in listOf(-1f, 1f)) saved {
                     canvas.scale(side, 1f)
@@ -291,36 +313,12 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
                 }
                 return@saved
             }
-            // The ends emerge from under the wrap and follow the chest.
-            fill(path {
-                moveTo(-48f, 17f)
-                quadTo(-55f, 51f, -62f, 94f)
-                quadTo(-49f, 101f, -32f, 99f)
-                quadTo(-29f, 61f, -17f, 27f)
-                close()
-            }, fabric, 5f)
-            fill(path {
-                moveTo(17f, 24f)
-                quadTo(31f, 66f, 31f, 120f)
-                quadTo(48f, 125f, 66f, 117f)
-                quadTo(63f, 64f, 48f, 15f)
-                close()
-            }, fabric, 5f)
-            for (offset in listOf(0f, 7f)) {
-                stroke(path { moveTo(-58f, 83f + offset); quadTo(-47f, 89f + offset, -34f, 88f + offset) }, fold, 3f)
-                stroke(path { moveTo(35f, 105f + offset); quadTo(49f, 108f + offset, 62f, 102f + offset) }, fold, 3f)
-            }
-            fill(path {
-                moveTo(-51f, 1f)
-                quadTo(-29f, 15f, -1f, 14f)
-                quadTo(26f, 13f, 49f, -2f)
-                quadTo(61f, 4f, 57f, 22f)
-                quadTo(40f, 42f, 5f, 44f)
-                quadTo(-33f, 43f, -58f, 26f)
-                quadTo(-64f, 12f, -51f, 1f)
-                close()
-            }, fabric, 5f)
-            stroke(path { moveTo(-44f, 19f); quadTo(-12f, 37f, 26f, 25f) }, fold, 3f)
+            // Register the knitted wrap to the same neckline as the towel.
+            canvas.scale(0.97f, 0.97f)
+            canvas.translate(-202.5f, -322f)
+            canvas.clipPath(woolOutline)
+            val coat = bitmap(R.drawable.person_rank5)
+            image(coat, 0f, 0f, coat.width.toFloat(), coat.height.toFloat())
         }
     }
 
