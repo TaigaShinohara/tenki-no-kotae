@@ -2926,24 +2926,17 @@ class MainActivity : Activity() {
         // the drop is *unmeasured*, not 0.0 — the card and the
         // accessibility text say 未測定 instead of printing a measured-
         // looking number (BUG_REVIEW #2).
-        spark.contentDescription =
-            "気圧のグラフ。${dayWord(days.selected)}の最低 ${fmt(pres.minPressure)} hPa、" +
-            if (pres.dropMeasured) {
-                "6時間で最大 ${fmt(pres.maxDrop6h)} hPa 下降"
-            } else {
-                "6時間の変化はデータが足りず未測定"
-            }
+        val changeSummary = when {
+            !pres.dropMeasured -> "6時間の変化は未測定"
+            pres.maxDrop6h >= 1.5 -> "6時間で最大 ${fmt(pres.maxDrop6h)} hPa 下降"
+            pres.maxRise6h >= 3.0 -> "6時間で最大 ${fmt(pres.maxRise6h)} hPa 上昇"
+            else -> "6時間で大きな変化はありません"
+        }
+        val pressureSummary = "最低 ${fmt(pres.minPressure)} hPa ・ $changeSummary"
+        spark.contentDescription = "${dayWord(days.selected)}の気圧のグラフ。$pressureSummary"
         presCard.addView(spark)
         presCard.addView(TextView(this).apply {
-            text = buildString {
-                append("最低 ${fmt(pres.minPressure)} hPa ・ ")
-                if (pres.dropMeasured) {
-                    append("6時間で最大 ${fmt(pres.maxDrop6h)} hPa 下降")
-                    if (pres.timingNote.isNotEmpty()) append("（${pres.timingNote}）")
-                } else {
-                    append("6時間の変化は未測定")
-                }
-            }
+            text = pressureSummary
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(8), 0, 0)
             lineHeight = dp(21)
