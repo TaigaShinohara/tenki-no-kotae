@@ -101,6 +101,20 @@ class DressUpTest {
         ScreenshotSupport.captureGolden(sheet, "hair_bare_heads.png")
     }
 
+    @Test fun shiveringMouthKeepsTheRainFringeIntact() {
+        // A hatless portrait at native scale has six pixels of padding.
+        fun portrait(rank: Int) = Bitmap.createBitmap(482, 1036, Bitmap.Config.ARGB_8888).also {
+            val weather = PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, 0.0)
+            PersonComposer.draw(Canvas(it), app, weather.copy(hair = DressHair.RAINDROP), 0f, 0f, 482f, 1036f)
+        }
+        val mild = portrait(1)
+        val cold = portrait(6)
+        fun fringe(image: Bitmap) = Bitmap.createBitmap(image, image.width / 2 - 60, 6 + 240, 120, 20)
+        fun mouth(image: Bitmap) = Bitmap.createBitmap(image, image.width / 2 - 36, 6 + 260, 72, 16)
+        assertTrue(fringe(mild).sameAs(fringe(cold)))
+        assertFalse(mouth(mild).sameAs(mouth(cold)))
+    }
+
     @Test fun aCapKnitHatOrHoodUsesTheWeatherPortrait() {
         val outfits = listOf(
             PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 7.0),
