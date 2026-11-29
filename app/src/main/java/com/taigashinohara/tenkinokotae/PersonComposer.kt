@@ -279,7 +279,12 @@ private class Figure(
             canvas.clipRect(-205f, 0f, 205f, 326f)
             portrait(bitmap(R.drawable.person_rank1))
             if (down) {
-                canvas.clipRect(-44f, 251f, 44f, 286f)
+                if (spec.visibleHair == DressHair.RAINDROP) {
+                    // The lower drops reach the cheeks on either side of the shivering mouth.
+                    canvas.clipPath(path { addRoundRect(-36f, 260f, 35f, 276f, 8f, 8f, Path.Direction.CW) })
+                } else {
+                    canvas.clipRect(-44f, 251f, 44f, 286f)
+                }
                 originalPortrait(source)
             }
         }
