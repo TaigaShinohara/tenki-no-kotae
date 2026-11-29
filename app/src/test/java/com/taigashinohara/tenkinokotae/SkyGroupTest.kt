@@ -40,7 +40,7 @@ class SkyGroupTest {
 
     private fun snapshot(code: Int, sunrise: Int = 360, sunset: Int = 1080) =
         WidgetSnapshot.Data(
-            city = "大阪", headline = "x", clothing = "x", umbrella = "x",
+            city = "大阪", headline = "x", umbrella = "x",
             sunscreen = "x", compactAnswers = "x", figure = null, outingDate = java.time.LocalDate.of(2026, 11, 25),
             accentDark = 0, weatherCode = code,
             sunriseMin = sunrise, sunsetMin = sunset, updatedAt = 0L

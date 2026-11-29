@@ -2,6 +2,7 @@ package com.taigashinohara.tenkinokotae
 
 import android.os.Looper
 import android.view.View
+import com.github.takahirom.roborazzi.captureRoboImage
 import android.widget.ScrollView
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,11 +18,12 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
 class MainActivityForecastDatesTest {
-    private fun launch(overnight: Boolean = false): MainActivity {
+    private fun launch(overnight: Boolean = false, cache: String? = null): MainActivity {
         ScreenshotSupport.repinClock()
         val app = RuntimeEnvironment.getApplication()
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         ScreenshotSupport.seedSunnyCache(app)
+        if (cache != null) app.getSharedPreferences("tenki_prefs", 0).edit().putString("cache_大阪", cache).apply()
         if (overnight) app.getSharedPreferences("tenki_prefs", 0).edit()
             .putInt("outingStart", 22).putInt("outingEnd", 2).apply()
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -93,11 +95,12 @@ class MainActivityForecastDatesTest {
         try {
             val activity = controller.get()
             ScreenshotSupport.awaitSettled(activity)
-            fun returnLine() = ScreenshotSupport.textViews(activity.window.decorView).first { it.text.startsWith("帰り：") }.text
-            assertTrue(returnLine().contains("雨傘が必要"))
+            fun rainCard() = requireNotNull(ScreenshotSupport.findByText(activity.window.decorView, "帰宅までの雨傘")).parent as android.view.ViewGroup
+            assertNotNull(ScreenshotSupport.findByText(rainCard(), "必要"))
             clock += 1_000
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
-            assertTrue(returnLine().contains("今から22時の帰宅まで、雨傘は不要"))
+            assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "今から22時の帰宅まで"))
+            assertNotNull(ScreenshotSupport.findByText(rainCard(), "不要"))
         } finally {
             controller.pause().stop().destroy()
             ScreenshotSupport.repinClock()
@@ -121,14 +124,56 @@ class MainActivityForecastDatesTest {
         assertEquals(date.plusDays(1), recreated.resolve(f, date.plusDays(1), java.time.LocalTime.of(1, 0), night).selected)
     }
 
-    @Test fun detailIncludesNextCalendarDaysReturnHoursAndPressure() {
-        val decor = launch(overnight = true).window.decorView
+    @Test fun rainChartRendersZeroMissingAndPositiveWhenTemperatureHasAGap() {
+        val response = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = response.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        val start = (0 until times.length()).first { times.getString(it) == "${ScreenshotSupport.today()}T22:00" }
+        hourly.getJSONArray("precipitation_probability").apply {
+            put(start, 0)
+            put(start + 1, org.json.JSONObject.NULL)
+            put(start + 2, 85)
+        }
+        hourly.getJSONArray("apparent_temperature").put(start + 2, org.json.JSONObject.NULL)
+        val decor = launch(overnight = true, cache = response.toString()).window.decorView
+        tap(decor, "今日の天気を見る")
         tap(decor, "数値で見る")
-        tap(decor, "くわしい数値")
-        val one = ScreenshotSupport.findByText(decor, "翌1時")!!
-        val row = one.parent as android.view.ViewGroup
-        val values = ScreenshotSupport.textViews(row).map { it.text.toString() }
+        val chart = ScreenshotSupport.allViews(decor).single { it.contentDescription?.startsWith("時間別のグラフ") == true }
+        assertTrue(chart.contentDescription.contains("22時は0%、23時は未取得、翌0時は85%"))
+        ScreenshotSupport.drawToBitmap(chart).captureRoboImage(ScreenshotSupport.goldenFile("rain_chart_mixed.png"))
+    }
+
+    @Test fun detailIncludesNextCalendarDaysReturnHoursAndPressure() {
+        val forecast = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = forecast.getJSONObject("hourly")
+        val time = hourly.getJSONArray("time")
+        val midnight = (0 until time.length()).first { time.getString(it) == "${ScreenshotSupport.today().plusDays(1)}T00:00" }
+        hourly.getJSONArray("precipitation_probability").put(midnight + 1, org.json.JSONObject.NULL)
+        hourly.getJSONArray("precipitation").put(midnight + 1, 0.04)
+        hourly.keys().forEach { hourly.getJSONArray(it).remove(midnight) }
+        val decor = launch(overnight = true, cache = forecast.toString()).window.decorView
+        tap(decor, "数値で見る")
+        val header = ScreenshotSupport.findByContentDescription(decor, "時間別の予報")!!
+        header.isFocusableInTouchMode = true
+        assertTrue(header.requestFocus())
+        val scroll = ScreenshotSupport.allViews(decor).filterIsInstance<ScrollView>().single()
+        scroll.scrollTo(0, 100)
+        val position = scroll.scrollY
+        tap(decor, "時間別の予報")
+        assertTrue(header.isFocused)
+        assertEquals(position, scroll.scrollY)
+        fun row(label: String) = ScreenshotSupport.findByText(decor, label)!!.parent as android.view.ViewGroup
+        val missing = row("翌0時")
+        assertEquals(List(6) { "未取得" }, ScreenshotSupport.textViews(missing).drop(1).map { it.text.toString() })
+        val one = row("翌1時")
+        val values = ScreenshotSupport.textViews(one).map { it.text.toString() }
+        assertEquals("未取得", values[3])
+        assertEquals("0.1未満", values[4])
         assertEquals("1016.0", values[5])
+        assertTrue(one.contentDescription.contains("降水確率 未取得、雨量 0.1 mm未満"))
+        tap(decor, "時間別の予報")
+        assertNull(ScreenshotSupport.findByText(decor, "翌0時"))
+        assertTrue(header.isFocused)
     }
 
     @Test fun cityHeaderOpensSettingsAndKeepsSelectedControlInView() {

@@ -29,7 +29,6 @@ object WidgetSnapshot {
     data class Data(
         val city: String,
         val headline: String,
-        val clothing: String,
         val umbrella: String,
         val sunscreen: String,
         val figure: PersonSpec?,
@@ -43,7 +42,10 @@ object WidgetSnapshot {
         val sunsetMin: Int = 1080,
         val updatedAt: Long,
         val outingDate: LocalDate,
-        val rainWindow: String = ""
+        val rainWindow: String = "",
+        val partial: Boolean = false,
+        val finished: Boolean = false,
+        val activeReturnHour: String? = null
     )
 
     internal fun load(ctx: Context, now: Long): Data? {
@@ -53,27 +55,20 @@ object WidgetSnapshot {
         val stored = ForecastStore.latest(prefs, city, now, target) ?: return null
         val local = Instant.ofEpochMilli(now).atZone(tokyo)
         val (date, hours) = target
-        val base = if (date == local.toLocalDate()) "昨日" else "前日"
-        val previous = if (stored.source == ForecastSource.BACKUP) {
-            ForecastStore.previousDay(prefs, city, local.toLocalDate(), now)
-        } else null
-        val forecast = if (previous != null && stored.forecast.day(previous.date) == null) {
-            Forecast(stored.forecast.days + previous)
-        } else stored.forecast
-        val advice = outingAdvice(forecast, date, hours, prefs.getInt("feel", 0), base, now = local.toLocalDateTime())
+        val advice = outingAdvice(stored.forecast, date, hours, prefs.getInt("feel", 0), now = local.toLocalDateTime())
         if (advice.hours.isEmpty()) return null
         val sky = stored.forecast.day(local.toLocalDate().toString())
-        val temperatures = advice.hours.map { it.apparent }.filter { it.isFinite() }
         fun minutes(iso: String?, fallback: Int): Int =
             iso?.substringAfter("T", "")?.take(5)?.let { runCatching {
                 java.time.LocalTime.parse(it).toSecondOfDay() / 60
             }.getOrNull() } ?: fallback
-        val rainWindow = if (advice.remainingTrip) {
-            val tomorrow = hours.end < hours.start && local.toLocalDate() == date
-            "今〜${if (tomorrow) "翌" else ""}${hours.end}時"
-        } else {
-            "${hours.start}〜${if (hours.end < hours.start) "翌" else ""}${hours.end}時"
-        }
+        val rainWindow = advice.decisionWindow
+        val outfit = advice.clothing
+        val clothing = outfit?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "／")
+        val compactClothing = outfit?.let {
+            listOf("半袖Tシャツ", "半袖・薄手の長袖", "長袖＋羽織り", "薄手ニット＋上着",
+                "ニット＋コート", "冬コート＋マフラー", "ダウン＋防寒小物")[it.rank]
+        } ?: "予報不足"
         val rainAnswer = when (advice.umbrella?.level) {
             Rules.UmbrellaLevel.NEED -> "必要"
             Rules.UmbrellaLevel.FOLDING -> "折りたたみ"
@@ -89,18 +84,22 @@ object WidgetSnapshot {
         }
         return Data(
             city = city.name, outingDate = date,
-            headline = advice.conclusion.substringBefore("。") + "。",
-            clothing = advice.clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "／") ?: "予報不足",
+            headline = when {
+                clothing == null -> "服装は予報不足"
+                advice.clothingPartial -> "服の目安　$clothing"
+                else -> clothing
+            },
             umbrella = rainAnswer, rainWindow = rainWindow,
             sunscreen = sunscreen,
             figure = advice.personSpec(),
             compactAnswers = listOf(
-                "服　" + (advice.clothing?.let { listOf("半袖Tシャツ", "半袖・薄手の長袖", "長袖＋羽織り", "薄手ニット＋上着",
-                    "ニット＋コート", "冬コート＋マフラー", "ダウン＋防寒小物")[it.rank] } ?: "予報不足"),
+                if (advice.clothingPartial) "服の目安　$compactClothing" else "服　$compactClothing",
                 "雨傘 $rainWindow $rainAnswer",
                 compactSun
             ).joinToString("\n"),
-            accentDark = accentByRank[Rules.baseRank(temperatures.average())],
+            accentDark = outfit?.let { accentByRank[it.rank] } ?: Color.rgb(0xF5, 0xF1, 0xEA),
+            partial = advice.coverageNote != null, finished = advice.finished,
+            activeReturnHour = advice.returnHourLabel.takeIf { advice.remainingTrip },
             weatherCode = sky?.hour(local.hour)?.weatherCode ?: -1,
             sunriseMin = minutes(sky?.sunrise, 360), sunsetMin = minutes(sky?.sunset, 1080),
             updatedAt = stored.fetchedAt
@@ -191,11 +190,15 @@ class TenkiWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun outingLabel(departure: LocalDate, today: LocalDate): String {
+        private fun outingLabel(departure: LocalDate, today: LocalDate, activeReturnHour: String? = null): String {
             val afterMidnight = departure < today
             val day = if (afterMidnight) today else departure
             val date = day.format(DateTimeFormatter.ofPattern("M/d", Locale.JAPAN))
-            return if (afterMidnight) "${date}の帰宅まで" else "${date}の外出"
+            return when {
+                activeReturnHour != null -> "$date ${activeReturnHour}帰宅"
+                afterMidnight -> "${date}の帰宅まで"
+                else -> "${date}の外出"
+            }
         }
 
         private fun updateOne(
@@ -256,7 +259,8 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     R.id.widget_updated,
                     if (dayFace) WIDGET_SUB_DAY else WIDGET_UPDATED_NIGHT
                 )
-                views.setTextViewText(R.id.widget_city, "${data.city}　${outingLabel(data.outingDate, local.toLocalDate())}")
+                val outing = outingLabel(data.outingDate, local.toLocalDate(), data.activeReturnHour)
+                views.setTextViewText(R.id.widget_city, "${data.city}　$outing" + if (data.finished) "（終了）" else "")
                 views.setViewVisibility(R.id.widget_headline, if (compact) View.GONE else View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, data.headline)
                 // The day's color headlines only the night faces:
@@ -269,11 +273,11 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 )
                 views.setTextViewText(
                     R.id.widget_answers,
-                    if (compact) data.compactAnswers else "服装：${data.clothing}\n雨傘 ${data.rainWindow}：${data.umbrella}\n日焼け止め：${data.sunscreen}"
+                    if (compact) data.compactAnswers else "雨傘 ${data.rainWindow}：${data.umbrella}\n日焼け止め：${data.sunscreen}"
                 )
                 val time = DateTimeFormatter.ofPattern("M/d H:mm", Locale.JAPAN)
                     .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(data.updatedAt))
-                views.setTextViewText(R.id.widget_updated, "$time 取得")
+                views.setTextViewText(R.id.widget_updated, "$time 取得" + if (data.partial) "・一部予報" else "")
                 views.setViewVisibility(R.id.widget_person,
                     if (showFigure && data.figure != null) View.VISIBLE else View.GONE)
                 views.setViewVisibility(R.id.widget_parasol_caption,

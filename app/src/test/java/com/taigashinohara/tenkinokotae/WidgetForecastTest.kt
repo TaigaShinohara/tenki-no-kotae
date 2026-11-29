@@ -41,6 +41,30 @@ class WidgetForecastTest {
         assertNull(WidgetSnapshot.load(app, fetchedAt))
     }
 
+    @Test fun eveningWidgetShowsRemainingClothesOnBothSizesAndMarksMissingWind() {
+        val body = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = body.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        for (i in 0 until times.length()) {
+            val time = java.time.LocalDateTime.parse(times.getString(i))
+            if (time.toLocalDate() != date) continue
+            val hour = time.hour
+            hourly.getJSONArray("apparent_temperature").put(i, if (hour < 20) 24.0 else (31 - hour).toDouble())
+            if (hour in 21..22) hourly.getJSONArray("wind_speed_10m").put(i, org.json.JSONObject.NULL)
+        }
+        val now = at(date, "20:30")
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body.toString(), now, now)
+        val snapshot = WidgetSnapshot.load(app, now)!!
+        assertEquals("服の目安　ニット＋コート", snapshot.headline)
+        assertEquals("服の目安　ニット＋コート", snapshot.compactAnswers.lineSequence().first())
+        assertEquals(PersonGarment.COAT, snapshot.figure?.garment)
+        assertTrue(snapshot.partial)
+        val unknown = WidgetSnapshot.load(app, at(date, "21:00"))!!
+        assertEquals("服装は予報不足", unknown.headline)
+        assertEquals("服　予報不足", unknown.compactAnswers.lineSequence().first())
+        assertNull(unknown.figure)
+    }
+
     @Test fun overnightWidgetSwitchesAtReturnTime() {
         val fetchedAt = at(date, "20:00")
         prefs.edit().putInt("outingStart", 18).putInt("outingEnd", 2).apply()
@@ -65,10 +89,12 @@ class WidgetForecastTest {
         assertEquals("必要", planned.umbrella)
         val evening = WidgetSnapshot.load(app, at(date, "20:30"))!!
         assertEquals("今〜翌2時", evening.rainWindow)
+        assertEquals("翌2時", evening.activeReturnHour)
         assertEquals(PersonHeld.OPEN, evening.figure?.held)
         val afterRain = WidgetSnapshot.load(app, at(date.plusDays(1), "01:30"))!!
         assertEquals(date, afterRain.outingDate)
         assertEquals("今〜2時", afterRain.rainWindow)
+        assertEquals("2時", afterRain.activeReturnHour)
         assertEquals("不要", afterRain.umbrella)
         assertFalse(afterRain.figure?.held in listOf(PersonHeld.OPEN, PersonHeld.FOLDED, PersonHeld.PARASOL))
     }
@@ -124,6 +150,39 @@ class WidgetForecastTest {
             """{"time":"$time","data":{"instant":{"details":{"air_temperature":21,"relative_humidity":60,"wind_speed":2,"ultraviolet_index_clear_sky":1,"air_pressure_at_sea_level":1013}},"next_1_hours":{"details":{"precipitation_amount":0},"summary":{"symbol_code":"clearsky_day"}}}}"""
         }
         return """{"properties":{"timeseries":[$entries]}}"""
+    }
+
+    @Test fun retainedReturnForecastBeatsMorePastHoursUntilArrival() {
+        val now = at(date, "20:00")
+        val morning = at(date, "08:00")
+        val returnHours = metHours(date, 20..22)
+        val pastHours = metHours(date, 7..19)
+        ForecastStore.save(prefs, city, ForecastSource.BACKUP, returnHours, morning - 2000, morning - 2000)
+        ForecastStore.save(prefs, city, ForecastSource.BACKUP, pastHours, morning - 1000, morning - 1000)
+
+        val early = ForecastTarget.widget(prefs, morning)
+        assertEquals(morning - 1000, ForecastStore.latest(prefs, city, morning, early)!!.fetchedAt)
+        val active = ForecastTarget.widget(prefs, now)
+        assertEquals(morning - 2000, ForecastStore.latest(prefs, city, now, active)!!.fetchedAt)
+        val partial = MetApi.parse(org.json.JSONObject(returnHours))
+        assertEquals(active.completeScore, active.score(partial))
+        val ended = ForecastTarget.widget(prefs, at(date, "22:00"))
+        assertEquals(morning - 1000, ForecastStore.latest(prefs, city, at(date, "22:00"), ended)!!.fetchedAt)
+        assertEquals(16 * 3, active.copy(date = date.plusDays(1)).completeScore)
+    }
+
+    @Test fun overnightCacheCoverageStartsOnTheCurrentCalendarDay() {
+        prefs.edit().putInt("outingStart", 18).putInt("outingEnd", 2).apply()
+        val next = date.plusDays(1)
+        val now = at(next, "01:30")
+        val active = ForecastTarget.widget(prefs, now)
+        assertEquals(date, active.date)
+        val past = MetApi.parse(org.json.JSONObject(metHours(date, 18..23)))
+        val remaining = MetApi.parse(org.json.JSONObject(metHours(next, 1..2)))
+        assertEquals(0, active.score(past))
+        assertEquals(6, active.completeScore)
+        assertEquals(active.completeScore, active.score(remaining))
+        assertEquals(9 * 3, active.copy(date = next).completeScore)
     }
 
     @Test fun laterPartialFetchKeepsCompleteOutingFromEitherSourceOrPriorResponse() {
@@ -258,6 +317,11 @@ class WidgetForecastTest {
         })
         TenkiWidgetProvider.requestUpdate(app, now)
         val standard = host.getViewFor(id).findViewById<android.widget.TextView>(R.id.widget_answers)
+        val headline = host.getViewFor(id).findViewById<android.widget.TextView>(R.id.widget_headline)
+        assertEquals(WidgetSnapshot.load(app, now)!!.headline, headline.text.toString())
+        assertTrue(headline.text.contains("ニット"))
+        assertEquals(2, standard.text.lines().size)
+        assertFalse(standard.text.contains("服装"))
         assertTrue(standard.text.contains("雨傘 今〜22時：不要"))
         assertTrue(standard.text.contains("日焼け止め：必須＋帽子か日傘も"))
     }

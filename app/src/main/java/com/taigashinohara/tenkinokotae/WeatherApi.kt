@@ -355,9 +355,9 @@ object WeatherApi {
         val hourly = root.getJSONObject("hourly")
         val hTime = hourly.getJSONArray("time")
         val hTemp = hourly.getJSONArray("temperature_2m")
-        val hApp = hourly.getJSONArray("apparent_temperature")
-        val hProb = hourly.getJSONArray("precipitation_probability")
-        val hPrec = hourly.getJSONArray("precipitation")
+        val hApp = hourly.optJSONArray("apparent_temperature")
+        val hProb = hourly.optJSONArray("precipitation_probability")
+        val hPrec = hourly.optJSONArray("precipitation")
         val hCode = hourly.getJSONArray("weather_code")
         val hPres = hourly.getJSONArray("pressure_msl")
         val hWind = hourly.getJSONArray("wind_speed_10m")
@@ -378,9 +378,9 @@ object WeatherApi {
             val entry = HourEntry(
                 hour = hour,
                 temp = hTemp.optDouble(i, Double.NaN),
-                apparent = hApp.optDouble(i, Double.NaN),
-                precipProb = if (hProb.isNull(i)) null else hProb.optDouble(i, 0.0).toInt(),
-                precip = hPrec.optDouble(i, Double.NaN),
+                apparent = hApp?.optDouble(i, Double.NaN) ?: Double.NaN,
+                precipProb = hProb?.optDouble(i, Double.NaN)?.takeIf { it in 0.0..100.0 && it % 1.0 == 0.0 }?.toInt(),
+                precip = hPrec?.optDouble(i, Double.NaN)?.takeIf { it >= 0 && it.isFinite() } ?: Double.NaN,
                 weatherCode = hCode.optInt(i, 0),
                 pressure = hPres.optDouble(i, Double.NaN),
                 wind = hWind.optDouble(i, Double.NaN) * windScale,

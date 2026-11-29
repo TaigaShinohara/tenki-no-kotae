@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WeatherApiTest {
@@ -124,6 +125,21 @@ class WeatherApiTest {
         val hour = WeatherApi.parse(response).days.first().hour(9)!!
         org.junit.Assert.assertTrue(listOf(hour.uv, hour.precip, hour.pressure, hour.wind).all { it.isNaN() })
         assertEquals(-1, hour.humidity)
+    }
+
+    @Test fun missingOrInvalidProbabilitiesStayUnknownWhileOtherWeatherRemainsUsable() {
+        val response = JSONObject(twoDayJson())
+        val hourly = response.getJSONObject("hourly")
+        val probability = hourly.getJSONArray("precipitation_probability")
+        probability.put(0, 0).put(1, "unavailable").put(2, 85)
+        hourly.remove("apparent_temperature")
+        val hours = WeatherApi.parse(response).days.first().hours
+        assertEquals(listOf(0, null, 85), hours.take(3).map { it.precipProb })
+        assertTrue(hours[2].apparent.isNaN())
+        hourly.remove("precipitation_probability")
+        val backup = WeatherApi.parse(response).days.first().hours
+        assertTrue(backup.all { it.precipProb == null })
+        assertTrue(backup.first().precip.isFinite())
     }
 
     @Test fun parse_precipProbNullMixed() {

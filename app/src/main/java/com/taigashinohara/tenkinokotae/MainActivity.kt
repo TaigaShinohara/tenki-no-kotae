@@ -847,11 +847,7 @@ class MainActivity : Activity() {
      * never replays the intro (v0.1.7, minimal-information 原則6).
      */
     private var introAnimate = true
-    /**
-     * Detail screen's "くわしい数値" fold (v0.1.8). The full numeric
-     * record is B-rank (設計 v1.3: 数値は畳む), so it starts closed;
-     * the state survives rebuilds within the session.
-     */
+    /** Keep the hourly disclosure open across screen rebuilds within the session. */
     private var detailExpanded = false
     /** Home and Detail share the selected departure date for this outing. */
     private val forecastSelection by lazy { ForecastDaySelection(prefs) }
@@ -918,14 +914,7 @@ class MainActivity : Activity() {
      * fetch threads read the generation state around it.
      */
     @Volatile private var loadInFlight = false
-    /**
-     * Detail scroll position, saved when the "くわしい数値" fold is
-     * toggled (the toggle rebuilds the screen) and restored after the
-     * rebuild, so opening the numbers no longer throws the user back
-     * to the top (BUG_REVIEW #8). Also carries the position across the
-     * in-place rebuild on a dark-mode flip (#6). Reset on new loads;
-     * showScreen resets it whenever another tab is shown.
-     */
+    /** Detail scroll position carried across a scene or clock rebuild. */
     private var detailScrollY = 0
     /** The Detail screen's ScrollView, while it is on screen. */
     private var detailScrollView: ScrollView? = null
@@ -1115,10 +1104,11 @@ class MainActivity : Activity() {
         val expired = forecast != null && !ForecastStore.valid(forecastFetchedAt, now)
         val refreshDue = now - maxOf(forecastFetchedAt, lastAttemptAt) >= ForecastStore.REFRESH_MS
         applyBackground()
-        if ((calendarChanged || expired || refreshDue) && !loadInFlight) {
+        val reload = (calendarChanged || expired || refreshDue) && !loadInFlight
+        if (!reload && (boundary || hourChanged)) showCachedForecast(city())
+        if (reload) {
             loadWeather()
         } else if (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true) {
-            if (boundary) showCachedForecast(city())
             if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
             val scrollY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
             showScreen(currentTab)
@@ -1470,6 +1460,47 @@ class MainActivity : Activity() {
 
     // ---------- state screens ----------
 
+    /** Update the existing header in place so keyboard and accessibility focus stay on it. */
+    private fun disclosure(
+        label: String, initiallyOpen: Boolean = false, onChange: (Boolean) -> Unit = {},
+        body: () -> View
+    ): LinearLayout {
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val button = Button(this).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setTextColor(ink)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            background = ghostBg(24)
+        }
+        section.addView(button)
+        var open = initiallyOpen
+        fun update() {
+            button.text = "$label　${if (open) "▴" else "▾"}"
+            val state = if (open) "展開中" else "折りたたみ"
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                button.contentDescription = label
+                button.stateDescription = state
+            } else {
+                button.contentDescription = "$label、$state"
+            }
+            if (open) section.addView(body())
+            else if (section.childCount > 1) section.removeViewAt(1)
+        }
+        button.setOnClickListener {
+            open = !open
+            update()
+            onChange(open)
+        }
+        update()
+        return section
+    }
+
     private fun showError(msg: String, network: Boolean = true) {
         content.removeAllViews()
         val col = LinearLayout(this).apply {
@@ -1478,42 +1509,21 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         col.addView(TextView(this).apply {
-            text = "答えを取りにいけませんでした"
+            text = if (network) "予報を取得できませんでした" else "予報がまだありません"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(ink)
             gravity = Gravity.CENTER
-            skyHaloSmall(this)
-        })
-        col.addView(TextView(this).apply {
-            // One sentence (v0.1.7): the second sentence only repeated
-            // the button below ("もう一度試す"). What stays is the fact
-            // that creates trust — the app already retried by itself
-            // (ART_DIRECTION §8). No attempt count (v0.1.11): the retry
-            // shape is now two sources under time budgets, so a fixed
-            // number would be a claim the code no longer makes true.
-            text = if (network) {
-                "何度か自動で試しましたが、つながりませんでした。"
-            } else {
-                "今日のデータが届いていません。"
-            }
-            textSize = 16f
-            setTextColor(sub)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
-            lineHeight = dp(26)
-            skyHaloSmall(this)
-        })
-        col.addView(TextView(this).apply {
-            text = "（$msg）"
-            textSize = 13f
-            setTextColor(sub)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(24))
+            setPadding(0, 0, 0, dp(16))
             skyHaloSmall(this)
         })
         col.addView(primaryButton("もう一度試す") { loadWeather() })
-        content.addView(col)
+        if (network) {
+            col.addView(disclosure("エラーの詳細") {
+                sectionDesc(msg)
+            })
+        }
+        content.addView(scrollOf(col).apply { isFillViewport = true })
     }
 
     private fun showLoading() {
@@ -1526,7 +1536,7 @@ class MainActivity : Activity() {
         pb.indeterminateDrawable?.setColorFilter(accent, PorterDuff.Mode.SRC_IN)
         col.addView(pb)
         col.addView(TextView(this).apply {
-            text = "今日の答えを取りにいっています"
+            text = "予報を取得しています"
             textSize = 16f
             setTextColor(sub)
             setPadding(0, dp(16), 0, 0)
@@ -1552,8 +1562,7 @@ class MainActivity : Activity() {
     private fun showScreen(idx: Int) {
         currentTab = idx
         // The saved Detail scroll position belongs to the Detail visit
-        // that produced it; leaving the tab ends that visit. (The fold
-        // toggle re-enters via showScreen(1), which keeps it.)
+        // that produced it; leaving the tab ends that visit.
         if (idx != 1) detailScrollY = 0
         applyBackground()
         // Everything baked below reads the scene as of this moment.
@@ -1681,36 +1690,7 @@ class MainActivity : Activity() {
         (cardLineHeightDp(sizeSp) * resources.displayMetrics.density)
             .toInt().coerceAtLeast(1)
 
-    /**
-     * 答えカード (v0.1.37, concept A): one of the answers as a
-     * frosted-glass card floating on the sky — the reading glass
-     * (one material for both scenes since v0.1.42, see [glassBg]),
-     * the state's line
-     * icon in the sky accent, the kind label, and the short answer.
-     * v0.1.13–0.1.36 the chips were bare columns on the sky (the B5
-     * editorial form); the concept the user picked puts the glass
-     * back under the answers only — the conclusion and the
-     * small lines still sit directly on the sky, and Home's stack
-     * (conclusion -> person -> cards -> small lines, fixed height,
-     * no scrolling) is unchanged. The full sentences (main + sub)
-     * live on Detail's 今日の答え card (answerRow).
-     *
-     * v0.1.43: the answers are four — pressure joined as a peer of
-     * clothing / umbrella / sunscreen (the user's word: 「気圧も
-     * 天気や気温と同じくらいの重要度で」) — and the cards form a
-     * 2x2 grid of equal heights. Only the pressure card can carry
-     * the extra [note] line (its 体調のひとこと).
-     *
-     * v0.1.44: the answer / note sizes are no longer constants —
-     * they are the day's fitted sizes (fitAnswerTextSize /
-     * fitNoteTextSize, one size shared by all four cards so the
-     * grid keeps one voice), and the line heights are set from the
-     * fitted size through the device font scale (cardLineHeightDp),
-     * so the rendered block is exactly what answerCardHeightDp
-     * budgeted. The ellipsis is a last-resort guard only: the
-     * fitting keeps every line inside the card (proven by
-     * MainActivityCardFitTest, including font scale 1.3).
-     */
+    /** Home shows rain protection and sunscreen side by side, with timing under the rain answer. */
     private fun answerChip(
         icon: IconKind, label: String, answer: String, note: String = "",
         answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
@@ -1719,19 +1699,11 @@ class MainActivity : Activity() {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            // v0.1.43: vertical padding 14 -> 8 and the icon 28 -> 24
-            // (label padding 5 -> 4 below) — the 2x2 grid's second
-            // row is paid for inside the cards first, so the person
-            // keeps a present height even on the smallest screen
-            // (docs/FEATURE_v0.1.43.md, the budget table).
-            // v0.1.44: side padding 6 -> 8, so a full line of answer
-            // text keeps a breath from the glass edge (the width the
-            // fitting measures against, cardTextWidthPx, follows).
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = glassBg(24)
         }
         val iv = IconView(this, icon, accent)
-        iv.contentDescription = label
+        iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         c.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
         c.addView(TextView(this).apply {
             text = label
@@ -1754,75 +1726,15 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, 0)
         })
         if (note.isNotEmpty()) {
-            // The one card with a second voice (v0.1.43): pressure's
-            // 体調のひとこと under its state word, in the quiet sub
-            // tone — the card's height budget reserves this block for
-            // all four cards (answerCardHeightDp), so the grid's
-            // heights stay equal on note days too.
             c.addView(TextView(this).apply {
                 text = note
                 textSize = noteSizeSp; setTextColor(sub)
                 gravity = Gravity.CENTER
                 lineHeight = lineHeightPx(noteSizeSp)
-                    setPadding(0, dp(3), 0, 0)
+                setPadding(0, dp(3), 0, 0)
             })
         }
         return c
-    }
-
-    /**
-     * One answer on Detail's 今日の答え card (v0.1.13): the icon +
-     * label + main + sub the Home action cards used to carry, as a
-     * row inside the shared card. Home's editorial layout shows only
-     * the short answer; the full sentences moved here.
-     */
-    private fun answerRow(
-        icon: IconKind, label: String, main: String, subText: String,
-        first: Boolean = false
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            setPadding(0, dp(if (first) 12 else 16), 0, 0)
-        }
-        val iv = IconView(this, icon, ink)
-        iv.contentDescription = label
-        row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        texts.addView(TextView(this).apply {
-            text = label; textSize = 13f; setTextColor(sub)
-            setTypeface(null, Typeface.BOLD)
-        })
-        texts.addView(TextView(this).apply {
-            text = main; textSize = 16f; setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(2), 0, 0)
-            lineHeight = dp(22)
-        })
-        if (subText.isNotEmpty()) texts.addView(TextView(this).apply {
-            text = subText; textSize = 14f; setTextColor(sub)
-            setPadding(0, dp(2), 0, 0)
-            lineHeight = dp(22)
-        })
-        row.addView(
-            texts,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        return row
-    }
-
-    /** Clothing rank -> the garment's shape (Icons.kt). */
-    private fun clothingIcon(rank: Int): IconKind = when (rank.coerceIn(0, 6)) {
-        0 -> IconKind.TEE
-        1 -> IconKind.SHIRT_MID
-        2 -> IconKind.SHIRT_LONG
-        3 -> IconKind.SWEATER
-        4 -> IconKind.COAT
-        5 -> IconKind.COAT_SCARF
-        else -> IconKind.DOWN
     }
 
     private fun umbrellaIcon(level: Rules.UmbrellaLevel): IconKind = when (level) {
@@ -2004,7 +1916,7 @@ class MainActivity : Activity() {
         if (pressureLineCount > 0) h += 8f +
             pressureLineCount * PRESSURE_LINE_HEIGHT_DP +
             PRESSURE_LINE_SIZE_SP * fontScale() * 0.4f
-        h += 2 * answerCardHeightDp(
+        h += answerCardHeightDp(
             chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
         ) + 8
         val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
@@ -2158,7 +2070,7 @@ class MainActivity : Activity() {
         return wrappedLines(paint, note, width).coerceIn(1, 2)
     }
 
-    /** Put timing and action above the figure. The answer card carries the pressure state. */
+    /** Surface pressure on Home only when the selected sensitivity calls for action. */
     private fun pressureAdviceText(pres: Rules.PressureAdvice): String {
         if (!pres.visible) return ""
         val change = pres.timingNote.ifEmpty { pres.state }
@@ -2300,13 +2212,19 @@ class MainActivity : Activity() {
         val conclusionGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val subject = when {
-            date < calendarDate -> "今は"
-            tomorrowMode -> "明日は"
-            advice.remainingTrip && now.hour >= Rules.NIGHT_SWITCH_HOUR -> "今夜は"
-            else -> "今日は"
+        val scope = when {
+            advice.remainingTrip -> "今から${advice.returnHourLabel}の帰宅まで"
+            advice.finished -> "${hours.label}の外出"
+            else -> "${dispWord}の外出　${hours.label}"
         }
-        val headline = subject + (clothing?.lead ?: "服装を判断する予報が不足しています。")
+        conclusionGroup.addView(TextView(this).apply {
+            text = scope
+            textSize = 16f
+            setTextColor(sub)
+            skyHaloSmall(this)
+        })
+        val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
+        val headline = clothingTitle ?: "服装を判断する予報が不足しています"
         val fit = fitConclusion(headline)
         conclusionGroup.addView(TextView(this).apply {
             text = fit.text
@@ -2319,7 +2237,9 @@ class MainActivity : Activity() {
             if (fontScale() <= 1f) lineHeight = dp((fit.sizeSp * 1.22f).toInt())
             skyHalo(this)
         })
-        advice.comparisonPhrase?.let { phrase ->
+        val partialClothing = if (advice.clothingPartial) "服装は一部の予報からの目安" else null
+        val comparisonText = listOfNotNull(partialClothing, advice.comparisonPhrase).joinToString(" ・ ")
+        comparisonText.takeIf { it.isNotEmpty() }?.let { phrase ->
             conclusionGroup.addView(TextView(this).apply {
                 text = phrase
                 textSize = 16f
@@ -2343,18 +2263,6 @@ class MainActivity : Activity() {
             })
         }
         if (pressureLineText.isNotEmpty()) {
-            // The pressure advice at the top (v0.1.44, the user's
-            // word: 「画面上部にも気圧のアドバイスをして」): an
-            // icon-led line closing the conclusion block, in the
-            // sentence form the α-frame small line used until
-            // v0.1.42 (Rules' title). It joins the block only on
-            // the days the pressure card carries its note — the
-            // same sensitivity gate — so a calm day adds nothing
-            // up here. The state icon is the card's own
-            // (pressureIcon), the words are ink bold at 16sp with
-            // the small halo of the other sky-direct lines, and the
-            // wrapped height is in the fixed budget
-            // (homeFixedHeightDp's pressureLineCount).
             val prow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2376,35 +2284,6 @@ class MainActivity : Activity() {
         col.addView(conclusionGroup)
         intro.add(conclusionGroup)
 
-        // ---- 今日の人 (v0.1.14; moved up + grown v0.1.15; generated
-        //      assets v0.1.16; centered v0.1.17; sized from the
-        //      leftover and floated mid-gap v0.1.18) ----
-        // The user asked for a human figure so the way to go out is
-        // visible at a glance — cold-looking or warm-looking before
-        // any word is read. In v0.1.14 the person stood at the bottom
-        // right, just above the chips, and the real-device screenshot
-        // showed it isolated from the conclusion and small enough to
-        // read as a stick figure. v0.1.15 moved it directly under the
-        // conclusion block and taller; v0.1.17 centered it
-        // horizontally at the user's word ("人は画面中央に"). The
-        // v0.1.17 screenshot still showed the vertical balance off:
-        // the conclusion and the person hugged the top of the screen
-        // while a quarter of it sat empty below the person, because
-        // the single weighted spacer under the person took all the
-        // leftover room. v0.1.18 therefore sizes the person from the
-        // leftover itself — PersonFigure.heightDp against the day's
-        // fixed parts (homeFixedHeightDp) — and splits the spacer in
-        // two, one above and one below, so what room remains divides
-        // evenly and the figure floats at the center of the gap. The
-        // B5 stack (conclusion -> person -> chips -> small lines, no
-        // scrolling) and the stage-in order are unchanged. The
-        // variation comes from the pure PersonFigure.spec; the
-        // clothing answer is its description.
-        // The chip answers are computed here, ahead of the chips:
-        // their wrapped line count is one of the fixed parts the
-        // person's sizing subtracts (chipAnswerLines). The chips
-        // below read the same strings.
-        val clothingChip = (clothing?.title ?: "服装は未判定").replace(" ＋ ", "＋").replace(" ／ ", "／")
         val umbChip = when (umb?.level) {
             Rules.UmbrellaLevel.NEED -> "必要"
             Rules.UmbrellaLevel.FOLDING -> "折りたたみを"
@@ -2415,7 +2294,8 @@ class MainActivity : Activity() {
         val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
             .replace(" ＋ ", "＋")
         val smallLineCount = (if (backupMode) 1 else 0) + (if (staleCache) 1 else 0) +
-            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) + 1
+            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) +
+            (if (advice.returnContrast != null) 1 else 0)
         // The person's full variation (v0.1.19): the layered spec
         // also reads the day's snow codes and the 9–18時 feel /
         // humidity averages (the knit cap, the neck towel, the
@@ -2425,7 +2305,7 @@ class MainActivity : Activity() {
         // tomorrow (v0.1.36).
         val weatherPerson = advice.personSpec()
         val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
-        val cardAnswers = listOf(clothingChip, umbChip, sunChip, pres.state)
+        val cardAnswers = listOf(umbChip, sunChip)
         val answerSize = fitAnswerTextSize(cardAnswers)
         val cardAnswerLines = chipAnswerLines(cardAnswers, answerSize)
         val noteSize = fitNoteTextSize(rainTiming)
@@ -2438,7 +2318,7 @@ class MainActivity : Activity() {
                 fit, gapNoteText != null,
                 cardAnswerLines,
                 smallLineCount,
-                headerExtraDp = 30f + (if (advice.comparisonPhrase != null) 24f * fontScale() else 0f),
+                headerExtraDp = 30f + 24f * fontScale() + (if (comparisonText.isNotEmpty()) 24f * fontScale() else 0f),
                 cardNoteLines = noteLines,
                 pressureLineCount = pressureLineCount,
                 cardAnswerSizeSp = answerSize,
@@ -2446,6 +2326,29 @@ class MainActivity : Activity() {
             ) + (if (showParasol) 20f * fontScale() else 0f),
             PersonFigure.padTopRatio(personSpec)
         ).coerceAtLeast(108)
+        val answers = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        fun addAnswer(card: View) {
+            card.minimumHeight = dp(cardH.roundToInt())
+            val params = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            if (answers.childCount > 0) params.leftMargin = dp(8)
+            answers.addView(card, params)
+        }
+        addAnswer(answerChip(
+            umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
+            if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘",
+            umbChip, rainTiming, answerSize, noteSize
+        ))
+        addAnswer(answerChip(
+            advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART,
+            "日焼け止め", sunChip, answerSizeSp = answerSize
+        ))
+        col.addView(answers)
+        intro.add(answers)
+        advice.returnContrast?.let { col.addView(smallLine(IconKind.MOON, "帰宅時", it, ink)) }
+
         // ---- the open sky, above the person ----
         col.addView(
             View(this),
@@ -2458,7 +2361,7 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         if (weatherPerson == null) personRow.visibility = View.GONE
         person.contentDescription = buildString {
-            append("${dispWord}の服装：").append(clothingChip)
+            append("${scope}の服装：").append(clothingTitle)
             if (personSpec.top != DressTop.AUTO && !personSpec.wearsRaincoat) append("、").append(personSpec.top.label)
             if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
@@ -2512,58 +2415,6 @@ class MainActivity : Activity() {
             View(this),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         )
-
-        // ---- the four answers as frosted-glass cards (v0.1.37;
-        //      a 2x2 grid since v0.1.43) ----
-        // Card answers are the short forms: clothing keeps its title
-        // with the spaces around the symbols closed up (the mock's
-        // "ダウン＋手袋・マフラー"), sunscreen drops its own name
-        // (the label already says 日焼け止め, so the card answers
-        // 塗ると安心 / 不要 / 必須), pressure answers with its state
-        // word (Rules.PressureAdvice.state) and, on the days the
-        // sensitivity surfaces it, its 体調のひとこと as the note.
-        // Full sentences are on Detail.
-        // The cards are separated by 8dp gaps so each glass face
-        // reads as its own pill on the sky, and every card takes the
-        // shared height (cardH, from the same budget the person's
-        // sizing subtracted) so the four heights are equal.
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val cardLp = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f) }
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(
-            answerChip(clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART, "服装", clothingChip, answerSizeSp = answerSize),
-            cardLp()
-        )
-        row1.addView(
-            answerChip(umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
-                if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘", umbChip, rainTiming, answerSizeSp = answerSize, noteSizeSp = noteSize),
-            cardLp().apply { leftMargin = dp(8) }
-        )
-        grid.addView(row1)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(
-            answerChip(
-                advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART, "日焼け止め", sunChip, answerSizeSp = answerSize
-            ), cardLp()
-        )
-        row2.addView(
-            answerChip(
-                pressureIcon(pres), "気圧", pres.state,
-                answerSizeSp = answerSize, noteSizeSp = noteSize
-            ),
-            cardLp().apply { leftMargin = dp(8) }
-        )
-        grid.addView(
-            row2,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        )
-        for (row in listOf(row1, row2)) {
-            for (i in 0 until row.childCount) row.getChildAt(i).minimumHeight = dp(cardH.roundToInt())
-        }
-        col.addView(grid)
-        intro.add(grid)
 
         // ---- small lines: notes, evening, tomorrow ----
         val lines = LinearLayout(this).apply {
@@ -2620,8 +2471,6 @@ class MainActivity : Activity() {
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
-        val returnText = if (tomorrowMode) "明日の${advice.returnLine}" else advice.returnLine
-        addLine(smallLine(IconKind.MOON, "帰り", returnText, ink))
         col.addView(lines)
         intro.add(lines)
 
@@ -2667,6 +2516,8 @@ class MainActivity : Activity() {
         }, 50L + views.size * 70L + 320L)
     }
 
+    private fun measured(v: Double, unit: String) = if (v.isFinite()) fmt(v) + unit else "未取得"
+
     private fun fmt(v: Double): String = if (v.isFinite()) String.format("%.1f", v) else "未取得"
 
     private fun detailRow(parent: LinearLayout, label: String, value: String) {
@@ -2691,7 +2542,7 @@ class MainActivity : Activity() {
      * label wrapped mid-word and collided with its value (v0.1.7
      * screenshot); stacking keeps both intact.
      */
-    private fun detailRowStacked(parent: LinearLayout, label: String, value: String) {
+    private fun detailRowStacked(parent: LinearLayout, label: String, value: String): LinearLayout {
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -2705,11 +2556,61 @@ class MainActivity : Activity() {
             lineHeight = dp(26)
         })
         parent.addView(block)
+        return block
+    }
+
+    private fun addHourlyForecast(parent: LinearLayout, day: DayForecast, hours: IntRange) {
+        val stacked = fontScale() >= 1.3f
+        val table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val labels = listOf("気温", "体感", "降水確率", "雨量", "気圧", "風")
+        val units = listOf("℃", "℃", "%", " mm", " hPa", " m/s")
+        if (!stacked) {
+            table.minimumWidth = (420 * resources.displayMetrics.scaledDensity).toInt()
+            table.addView(hourlyRow(listOf("時", "気温℃", "体感℃", "確率%", "雨量mm", "気圧hPa", "風m/s"), true))
+        }
+        for (offset in hours) {
+            val hour = day.hour(offset)
+            val time = forecastHour(offset)
+            val rain = hour?.precip?.takeIf { it.isFinite() && it >= 0.0 }
+            val traceRain = rain != null && rain > 0.0 && rain < 0.1
+            val values = listOf(
+                hour?.temp?.let(::fmt), hour?.apparent?.let(::fmt),
+                hour?.precipProb?.takeIf { it in 0..100 }?.toString(),
+                if (traceRain) "0.1未満" else rain?.let(::fmt),
+                hour?.pressure?.let(::fmt), hour?.wind?.let(::fmt)
+            ).map { it ?: "未取得" }
+            val readings = labels.mapIndexed { i, label ->
+                val value = when {
+                    values[i] == "未取得" -> "未取得"
+                    i == 3 && traceRain -> "0.1 mm未満"
+                    else -> values[i] + units[i]
+                }
+                "$label $value"
+            }
+            val row = if (stacked) {
+                detailRowStacked(table, time, readings.chunked(2).joinToString("\n") { it.joinToString("　") })
+            } else {
+                hourlyRow(listOf(time) + values, false).also { table.addView(it) }
+            }
+            row.isFocusable = true
+            row.contentDescription = (listOf(time) + readings).joinToString("、")
+            for (i in 0 until row.childCount) {
+                row.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
+        if (stacked) {
+            parent.addView(table)
+        } else {
+            parent.addView(android.widget.HorizontalScrollView(this).apply {
+                isFillViewport = true
+                addView(table)
+            })
+        }
     }
 
     /** One row of the folded hourly table: fixed-weight columns, units live in the header row. */
     private fun hourlyRow(cells: List<String>, header: Boolean): LinearLayout {
-        val weights = floatArrayOf(0.62f, 1.0f, 1.0f, 0.88f, 1.0f, 1.28f, 0.95f)
+        val weights = floatArrayOf(1.02f, 1.0f, 1.0f, 0.88f, 1.22f, 1.28f, 0.95f)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(4))
@@ -2767,19 +2668,7 @@ class MainActivity : Activity() {
         return b
     }
 
-    /**
-     * Detail (数値で見る), v0.1.8: the screen stops listing numbers.
-     * Always visible = figures and shapes only — the hero 体感 number
-     * with 最高/最低/UV under it, a chart that draws the day's 体感温度
-     * as a line and the rain as bars, and a pressure card reduced to
-     * the current value, a sparkline and one line. Everything else —
-     * the full summary rows and the hourly table — is B-rank per the
-     * design doc (数値は畳む) and folds under "くわしい数値", where
-     * the hourly values finally sit in aligned columns instead of
-     * wrapped text lines. Detail stays monochrome (ART_DIRECTION §7):
-     * the charts draw in ink/sub; the only hue is the fixed sky blue
-     * of the chart's area fill (v0.1.37; it was the day's tint).
-     */
+    /** Show the selected outing, the daily charts and an expandable hourly forecast. */
     private fun showDetail(f: Forecast) {
         val days = dates(f)
         val outing = prefs.outingHours()
@@ -2794,7 +2683,7 @@ class MainActivity : Activity() {
         }
         val cur = today.hour(nowHour)
         val advice = outingAdvice(f, days.selected, outing, feelOffset(), now = nowTokyo())
-        val outingAverage = advice.hours.map { it.apparent }.filter { it.isFinite() }.average()
+        val outingAverage = advice.decisionEntries.map { it.apparent }.filter { it.isFinite() }.average()
         val pres = Rules.pressure(today, sensitivity())
         val sortedHours = today.hours.sortedBy { it.hour }
 
@@ -2808,12 +2697,7 @@ class MainActivity : Activity() {
         heroIv.contentDescription = "体感温度"
         heroLabel.addView(heroIv, LinearLayout.LayoutParams(dp(18), dp(18)))
         heroLabel.addView(TextView(this).apply {
-            // The hero is the daytime average — unless the day has no
-            // daytime hours at all (backup source fetched in the
-            // evening), in which case Rules evaluated the remaining
-            // hours and the label says so instead of claiming 日中
-            // (BUG_REVIEW #1).
-            text = "体感温度（外出中の平均）"
+            text = if (advice.remainingTrip) "体感温度（帰宅までの平均）" else "体感温度（外出中の平均）"
             textSize = 13f; setTextColor(sub)
             setPadding(dp(6), 0, 0, 0)
         })
@@ -2829,8 +2713,8 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, 0)
         }
         listOf(
-            Triple("最高気温", "${fmt(today.tempMax)}℃", IconKind.ARROW_UP),
-            Triple("最低気温", "${fmt(today.tempMin)}℃", IconKind.ARROW_DOWN),
+            Triple("最高気温", measured(today.tempMax, "℃"), IconKind.ARROW_UP),
+            Triple("最低気温", measured(today.tempMin, "℃"), IconKind.ARROW_DOWN),
             Triple("UV最大", fmt(today.uvMax), IconKind.SUN)
         ).forEach { (label, value, icon) ->
             stats.addView(
@@ -2853,33 +2737,27 @@ class MainActivity : Activity() {
                 lineHeight = dp(21)
             })
         }
-        // The backup source has no precipitation probability; there the
-        // bars show the amount instead, and the legend says so.
-        val hasProb = sortedHours.any { it.precipProb != null }
+        val detailHourRange = if (crossesMidnight) outing.offsets else 0..23
+        val series = DetailChartSeries(detailHourRange, sortedHours)
         heroCard.addView(TextView(this).apply {
-            text = "線＝体感温度　棒＝${if (hasProb) "雨の確率" else "雨の量"}"
+            text = series.legend(largeType = fontScale() >= 1.3f)
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(16), 0, dp(4))
         })
         val chart = TempChartView(
-            this, sortedHours.filter { it.apparent.isFinite() }, hasProb, nowHour,
+            this, series, nowHour,
             lineColor = ink,
             fillColor = withAlpha(skyTint, if (isDark) 95 else 115),
-            barColor = withAlpha(sub, 115),
+            barColor = sub,
             labelColor = sub,
             paperColor = paper
         )
         chart.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(132)
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (series.warmest == null) dp(52) + 2 * lineHeightPx(13f) else dp(108) + 4 * lineHeightPx(13f)
         )
-        val measuredTemps = sortedHours.filter { it.apparent.isFinite() }
-        if (measuredTemps.isNotEmpty()) {
-            val maxE = measuredTemps.maxByOrNull { it.apparent }!!
-            val minE = measuredTemps.minByOrNull { it.apparent }!!
-            chart.contentDescription =
-                "体感温度のグラフ。最高 ${fmt(maxE.apparent)}℃（${forecastHour(maxE.hour)}）、" +
-                "最低 ${fmt(minE.apparent)}℃（${forecastHour(minE.hour)}）"
-        }
+        chart.contentDescription = series.description
+        chart.isFocusable = true
         heroCard.addView(chart)
         col.addView(heroCard)
 
@@ -2902,7 +2780,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (cur != null) {
             presHead.addView(TextView(this).apply {
-                text = "${fmt(cur.pressure)} hPa"
+                text = measured(cur.pressure, " hPa")
                 textSize = 20f; setTextColor(ink)
                 setTypeface(null, Typeface.BOLD)
             })
@@ -2928,7 +2806,7 @@ class MainActivity : Activity() {
             pres.maxRise6h >= 3.0 -> "6時間で最大 ${fmt(pres.maxRise6h)} hPa 上昇"
             else -> "6時間で大きな変化はありません"
         }
-        val pressureSummary = "最低 ${fmt(pres.minPressure)} hPa ・ $changeSummary"
+        val pressureSummary = "最低 ${measured(pres.minPressure, " hPa")} ・ $changeSummary"
         spark.contentDescription = "${dayWord(days.selected)}の気圧のグラフ。$pressureSummary"
         presCard.addView(spark)
         presCard.addView(TextView(this).apply {
@@ -2939,105 +2817,24 @@ class MainActivity : Activity() {
         })
         col.addView(presCard)
 
-        // ---- 折りたたみ: the full numeric record ----
-        val foldHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-            // Radius 24 (v0.1.10, was 16): 16dp is outside the radius
-            // tokens (24 / full-round only, ART_DIRECTION §4) — a
-            // one-off shape the eye reads as "almost a card".
-            background = ghostBg(24)
-            isClickable = true
-            isFocusable = true
-            contentDescription = "くわしい数値"
-            setOnClickListener {
-                // The toggle rebuilds the screen; save where the user
-                // is so the rebuild can put them back (BUG_REVIEW #8) —
-                // opening the numbers used to mean scrolling all the
-                // way down again to read them.
-                detailScrollView?.let { detailScrollY = it.scrollY }
-                detailExpanded = !detailExpanded
-                showScreen(1)
+        col.addView(disclosure("時間別の予報", detailExpanded, { detailExpanded = it }) {
+            val card = glassCard(8)
+            card.setPadding(dp(12), dp(8), dp(12), dp(8))
+            addHourlyForecast(card, today, detailHourRange)
+            // The pressure card already reports the largest significant change.
+            if (pres.dropMeasured && pres.maxDrop6h < 1.5) {
+                detailRowStacked(card, "気圧の6時間最大低下", "${fmt(pres.maxDrop6h)} hPa")
             }
-        }
-        val foldLp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        // Section gap 24 (v0.1.10, was 20): 20dp is the horizontal
-        // inset value, not a step of the vertical spacing scale
-        // (4/8/12/16/24/32, ART_DIRECTION §5).
-        foldLp.topMargin = dp(24)
-        foldHeader.layoutParams = foldLp
-        foldHeader.addView(TextView(this).apply {
-            text = "くわしい数値"; textSize = 16f
-            setTypeface(null, Typeface.BOLD); setTextColor(ink)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        foldHeader.addView(TextView(this).apply {
-            text = if (detailExpanded) "△" else "▽"
-            textSize = 13f; setTextColor(sub)
-        })
-        col.addView(foldHeader)
-
-        if (detailExpanded) {
-            val foldCard = glassCard(8)
-            foldCard.setPadding(dp(20), dp(8), dp(20), dp(8))
-            detailRow(foldCard, "気温", "最高 ${fmt(today.tempMax)}℃ ／ 最低 ${fmt(today.tempMin)}℃")
-            detailRow(foldCard, "体感温度（外出中の平均）", "${fmt(outingAverage)}℃")
-            detailRow(foldCard, "UV最大", fmt(today.uvMax))
-            if (cur != null) detailRow(foldCard, "現在の気圧", "${fmt(cur.pressure)} hPa")
-            detailRow(foldCard, "最低気圧", "${fmt(pres.minPressure)} hPa")
-            val dropText = if (pres.dropMeasured) {
-                buildString {
-                    append("${fmt(pres.maxDrop6h)} hPa")
-                    if (pres.maxRise6h >= 3.0) append("（上昇は最大 ${fmt(pres.maxRise6h)} hPa）")
-                }
-            } else {
-                "未測定（6時間分のデータがありません）"
+            if (pres.dropMeasured && pres.maxDrop6h >= 1.5 && pres.maxRise6h >= 3.0) {
+                detailRowStacked(card, "気圧の6時間最大上昇", "${fmt(pres.maxRise6h)} hPa")
             }
-            // Stacked, not side-by-side: label + long value collided on
-            // the real device (v0.1.7 screenshot).
-            detailRowStacked(foldCard, "気圧の6時間最大低下", dropText)
             if (!crossesMidnight) {
-                val sun = if (today.sunrise.isEmpty() || today.sunset.isEmpty()) "未取得"
-                    else "${today.sunrise.substringAfter("T")} ／ ${today.sunset.substringAfter("T")}"
-                detailRow(foldCard, "日の出 ／ 日の入り", sun)
+                val sunrise = today.sunrise.substringAfter('T').ifBlank { "未取得" }
+                val sunset = today.sunset.substringAfter('T').ifBlank { "未取得" }
+                detailRow(card, "日の出 ／ 日の入り", "$sunrise ／ $sunset")
             }
-            // The pollen row stays — its absence would read as "pollen
-            // is fine" — inside the fold with the other disclosures.
-            foldCard.addView(TextView(this).apply {
-                text = "花粉： 準備中"
-                textSize = 13f; setTextColor(sub)
-                setPadding(0, dp(8), 0, dp(8))
-                lineHeight = dp(21)
-            })
-            foldCard.addView(TextView(this).apply {
-                text = "時間別"
-                textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(sub)
-                setPadding(0, dp(16), 0, dp(4))
-            })
-            // Aligned columns replace the old free-text lines, which
-            // wrapped mid-value on the real device. Units live in the
-            // header row only, so the cells stay short enough to fit.
-            if (fontScale() >= 1.3f) {
-                for (h in sortedHours) {
-                    detailRowStacked(foldCard, forecastHour(h.hour),
-                        "気温 ${fmt(h.temp)}℃　体感 ${fmt(h.apparent)}℃\n降水確率 ${h.precipProb?.let { "$it%" } ?: "未取得"}　雨量 ${fmt(h.precip)} mm\n気圧 ${fmt(h.pressure)} hPa　風 ${fmt(h.wind)} m/s")
-                }
-            } else {
-                val table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                table.addView(hourlyRow(listOf("時", "気温℃", "体感℃", "確率%", "雨量mm", "気圧hPa", "風m/s"), true))
-                for (h in sortedHours) {
-                    table.addView(hourlyRow(listOf(forecastHour(h.hour), fmt(h.temp), fmt(h.apparent),
-                        h.precipProb?.toString() ?: "–", fmt(h.precip), fmt(h.pressure), fmt(h.wind)), false))
-                }
-                foldCard.addView(android.widget.HorizontalScrollView(this).apply {
-                    isFillViewport = true
-                    addView(table, ViewGroup.LayoutParams(dp(370), ViewGroup.LayoutParams.WRAP_CONTENT))
-                })
-            }
-            col.addView(foldCard)
-        }
+            card
+        })
 
         // Attribution stays visible under the data it describes (CC BY
         // 4.0), as the single home for it since v0.1.7.
@@ -3054,27 +2851,102 @@ class MainActivity : Activity() {
         val sv = scrollOf(col)
         detailScrollView = sv
         content.addView(sv)
-        // Restore the position saved by the fold toggle / a theme-flip
-        // rebuild (BUG_REVIEW #8). Posted so the new content is laid
-        // out first; scrollTo clamps to the real range.
+        // Restore after layout so the scroll range reflects the new content.
         if (detailScrollY > 0) {
             val y = detailScrollY
             sv.post { sv.scrollTo(0, y) }
         }
     }
 
-    /**
-     * The day's shape (v0.1.8): 体感温度 as a line over a tint-filled
-     * area, rain as bars along the bottom, max/min labelled at their
-     * points, a ring marking the current hour. Drawn in ink/sub only —
-     * Detail stays monochrome (ART_DIRECTION §7); the hue comes from
-     * the day's tint in the area fill, the same tint the glass carries.
-     * Text inside the canvas uses the existing 13sp aux step.
-     */
+    /** One unit per chart and one slot per clock hour, including omitted rows. */
+    internal class DetailChartSeries(val range: IntRange, entries: List<HourEntry>) {
+        private val samples = entries.associateBy { it.hour }.filterKeys { it in range }
+        val probability = samples.values.any { it.precipProb != null && it.precipProb in 0..100 }
+        val rain = range.associateWith { hour ->
+            val entry = samples[hour]
+            if (probability) entry?.precipProb?.takeIf { it in 0..100 }?.toDouble()
+            else entry?.precip?.takeIf { it.isFinite() && it >= 0.0 }
+        }
+        val peakRain = rain.mapNotNull { (hour, value) -> value?.let { hour to it } }.maxByOrNull { it.second }
+        val temperatureRuns: List<List<HourEntry>> = buildList {
+            var run = mutableListOf<HourEntry>()
+            for (hour in range) {
+                val entry = samples[hour]
+                if (entry != null && entry.apparent.isFinite()) {
+                    if (run.isEmpty()) add(run)
+                    run.add(entry)
+                } else if (run.isNotEmpty()) {
+                    run = mutableListOf()
+                }
+            }
+        }
+        private val temperatures = temperatureRuns.flatten()
+        val warmest = temperatures.maxByOrNull { it.apparent }
+        val coolest = temperatures.minByOrNull { it.apparent }
+
+        fun rainText(value: Double): String = when {
+            probability -> "${value.toInt()}%"
+            value == 0.0 -> "0 mm"
+            value < 0.1 -> "0.1 mm未満"
+            else -> "%.1f mm".format(value)
+        }
+
+        fun legend(largeType: Boolean = false): String = buildString {
+            val separator = if (largeType) "\n" else "　"
+            append(if (warmest == null) "体感温度は全時間未取得" else "線＝体感温度（℃）")
+            append('\n')
+            if (peakRain == null) {
+                append("×＝降水データ未取得（全時間）")
+            } else {
+                append(if (probability) "棒＝降水確率（%）" else "棒＝雨量（mm）")
+                if (rain.containsValue(0.0)) append("${separator}─＝${rainText(0.0)}")
+                val missing = rain.filterValues { it == null }.keys
+                if (missing.isNotEmpty()) {
+                    append("${separator}×＝未取得")
+                    if ((largeType || rain.size > 6) && missing.size <= 2) {
+                        append(missing.joinToString("・", "（", "）", transform = ::forecastHour))
+                    }
+                }
+            }
+        }
+
+        val description: String get() = buildString {
+            append("時間別のグラフ。")
+            if (warmest != null && coolest != null) {
+                append("体感温度は最高 %.1f℃（%s）、最低 %.1f℃（%s）。".format(
+                    warmest.apparent, forecastHour(warmest.hour), coolest.apparent, forecastHour(coolest.hour)))
+            } else append("体感温度は全時間未取得。")
+            if (peakRain == null) {
+                append("降水データは全時間未取得。")
+            } else {
+                append(if (probability) "降水確率。" else "雨量。")
+                // Report values and times for short series. For a variable 24-hour day,
+                // report the peak and missing count; the hourly table has every value.
+                val groups = mutableListOf<IntRange>()
+                for (hour in range) {
+                    if (hour == range.first || rain[hour] != rain[hour - 1]) groups.add(hour..hour)
+                    else groups[groups.lastIndex] = groups.last().first..hour
+                }
+                if (groups.size <= 6) {
+                    append(groups.joinToString("、") { hours ->
+                        val end = if (hours.first == hours.last) "" else "から${forecastHour(hours.last)}"
+                        val value = rain[hours.first]?.let(::rainText) ?: "未取得"
+                        "${forecastHour(hours.first)}${end}は$value"
+                    })
+                } else {
+                    append("${forecastHour(peakRain.first)}に最大${rainText(peakRain.second)}")
+                    val missing = rain.values.count { it == null }
+                    if (missing > 0) append("、未取得は${missing}時間")
+                }
+                append("。")
+            }
+            append("各時刻の値は「時間別の予報」で確認できます。")
+        }
+    }
+
     private inner class TempChartView(
         ctx: Context,
-        private val hours: List<HourEntry>,
-        private val probMode: Boolean,
+        private val series: DetailChartSeries,
         private val nowHour: Int,
         private val lineColor: Int,
         private val fillColor: Int,
@@ -3084,115 +2956,119 @@ class MainActivity : Activity() {
     ) : View(ctx) {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            if (hours.size < 2) return
+            if (series.range.isEmpty() || width == 0 || height == 0) return
             val d = resources.displayMetrics.density
-            val sp = resources.displayMetrics.scaledDensity
-            val padX = 6f * d
-            val padTop = 18f * d
-            val padBottom = 20f * d
-            val plotW = width - padX * 2
-            val plotH = height - padTop - padBottom
-            if (plotW <= 0f || plotH <= 0f) return
-            val apps = hours.map { it.apparent }
-            var minA = apps.minOrNull() ?: 0.0
-            var maxA = apps.maxOrNull() ?: 0.0
-            if (maxA - minA < 2.0) { maxA += 1.0; minA -= 1.0 } else { maxA += 0.7; minA -= 0.7 }
-            val firstH = hours.first().hour
-            val lastH = hours.last().hour
-            val span = (lastH - firstH).coerceAtLeast(1)
-            fun x(h: Int): Float = padX + (h - firstH) / span.toFloat() * plotW
-            fun y(v: Double): Float =
-                padTop + ((maxA - v) / (maxA - minA)).toFloat() * plotH
-            val baseY = padTop + plotH
-
-            // Rain bars (bottom 45% of the plot).
-            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = barColor; style = Paint.Style.FILL
-            }
-            val maxAmount = (hours.map { it.precip }.filter { it.isFinite() }.maxOrNull() ?: 0.0).coerceAtLeast(0.1)
-            val barW = plotW / (span + 1) * 0.55f
-            for (e in hours) {
-                val frac = if (probMode) {
-                    (e.precipProb ?: 0) / 100.0
-                } else {
-                    e.precip / maxAmount
-                }
-                if (!frac.isFinite() || frac <= 0.0) continue
-                val bh = (frac * plotH * 0.45).toFloat()
-                val cx = x(e.hour)
-                canvas.drawRect(cx - barW / 2, baseY - bh, cx + barW / 2, baseY, barPaint)
-            }
-
-            // Area fill + line.
-            val linePath = Path()
-            hours.forEachIndexed { i, e ->
-                if (i == 0) linePath.moveTo(x(e.hour), y(e.apparent))
-                else linePath.lineTo(x(e.hour), y(e.apparent))
-            }
-            val fillPath = Path(linePath).apply {
-                lineTo(x(lastH), baseY)
-                lineTo(x(firstH), baseY)
-                close()
-            }
-            canvas.drawPath(fillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fillColor; style = Paint.Style.FILL
-            })
-            canvas.drawPath(linePath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = lineColor; style = Paint.Style.STROKE
-                strokeWidth = 2f * d
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-            })
-
-            // Max / min points with value labels.
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = labelColor; textSize = 13f * sp
+                color = labelColor
+                textSize = android.util.TypedValue.applyDimension(
+                    android.util.TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics)
             }
-            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lineColor }
-            fun pointLabel(e: HourEntry, above: Boolean) {
-                canvas.drawCircle(x(e.hour), y(e.apparent), 3f * d, dotPaint)
-                val label = "${fmt(e.apparent)}℃"
-                textPaint.textAlign = when {
-                    e.hour - firstH <= 2 -> Paint.Align.LEFT
-                    lastH - e.hour <= 2 -> Paint.Align.RIGHT
-                    else -> Paint.Align.CENTER
-                }
-                val ly = if (above) {
-                    y(e.apparent) - 7f * d
-                } else {
-                    y(e.apparent) + 13f * sp + 5f * d
-                }
-                canvas.drawText(label, x(e.hour), ly, textPaint)
-            }
-            val maxE = hours.maxByOrNull { it.apparent }!!
-            val minE = hours.minByOrNull { it.apparent }!!
-            pointLabel(maxE, above = true)
-            if (minE.hour != maxE.hour) {
-                // A low minimum sits on the plot's floor, where a label
-                // below the point would collide with the hour labels;
-                // there the label goes above the point instead.
-                val minAbove = y(minE.apparent) > padTop + plotH * 0.7f
-                pointLabel(minE, above = minAbove)
+            val textH = textPaint.descent() - textPaint.ascent()
+            val labelY = height - textPaint.descent() - 2f * d
+            val rainBase = labelY + textPaint.ascent() - 9f * d
+            val rainH = 32f * d
+            val tempTop = textH + 5f * d
+            val tempBase = rainBase - rainH - textH - 12f * d
+
+            val pitch = width.toFloat() / series.range.count()
+            fun x(hour: Int) = (hour - series.range.first + 0.5f) * pitch
+            fun labelLeft(label: String, hour: Int) =
+                (x(hour) - textPaint.measureText(label) / 2f)
+                    .coerceIn(0f, (width - textPaint.measureText(label)).coerceAtLeast(0f))
+            fun drawLabel(label: String, hour: Int, y: Float) {
+                canvas.drawText(label, labelLeft(label, hour), y, textPaint)
             }
 
-            // Current-hour ring on the line.
-            hours.firstOrNull { it.hour == nowHour }?.let { e ->
-                canvas.drawCircle(x(e.hour), y(e.apparent), 4.5f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = paperColor
-                })
-                canvas.drawCircle(x(e.hour), y(e.apparent), 2.4f * d, dotPaint)
-            }
-
-            // Hour labels.
-            textPaint.textAlign = Paint.Align.CENTER
-            for (h in listOf(0, 6, 12, 18, 24, 30, 36, 42)) {
-                if (h in firstH..lastH) {
-                    val lx = when (h) {
-                        firstH -> x(h) + 8f * d
-                        else -> x(h)
+            val warm = series.warmest
+            val cool = series.coolest
+            if (warm != null && cool != null && tempBase > tempTop) {
+                val pad = if (warm.apparent - cool.apparent < 2.0) 1.0 else 0.7
+                val span = warm.apparent - cool.apparent + 2 * pad
+                fun y(e: HourEntry) = tempTop + ((warm.apparent + pad - e.apparent) / span).toFloat() * (tempBase - tempTop)
+                val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lineColor }
+                val linePaint = Paint(inkPaint).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 2f * d
+                    strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+                }
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
+                for (run in series.temperatureRuns) {
+                    val first = run.first()
+                    if (run.size == 1) {
+                        canvas.drawCircle(x(first.hour), y(first), 2.5f * d, inkPaint)
+                        continue
                     }
-                    canvas.drawText(forecastHour(h), lx, height - 5f * d, textPaint)
+                    val path = Path().apply {
+                        moveTo(x(first.hour), y(first))
+                        for (i in 1 until run.size) lineTo(x(run[i].hour), y(run[i]))
+                    }
+                    val area = Path(path).apply {
+                        lineTo(x(run.last().hour), tempBase); lineTo(x(first.hour), tempBase); close()
+                    }
+                    canvas.drawPath(area, fillPaint)
+                    canvas.drawPath(path, linePaint)
                 }
+                fun labelPoint(e: HourEntry, baseline: Float) {
+                    canvas.drawCircle(x(e.hour), y(e), 3f * d, inkPaint)
+                    drawLabel("${fmt(e.apparent)}℃", e.hour, baseline)
+                }
+                val highLabelY = y(warm) - textPaint.descent() - 4f * d
+                labelPoint(warm, highLabelY)
+                if (cool.hour != warm.hour) {
+                    labelPoint(cool, maxOf(highLabelY + textH, y(cool) - textPaint.descent() - 4f * d))
+                }
+                series.temperatureRuns.firstNotNullOfOrNull { run -> run.find { it.hour == nowHour } }?.let { e ->
+                    canvas.drawCircle(x(e.hour), y(e), 4.5f * d, Paint(inkPaint).apply { color = paperColor })
+                    canvas.drawCircle(x(e.hour), y(e), 2.4f * d, inkPaint)
+                }
+            }
+
+            // The separate rain band keeps the zero and unavailable marks clear of the temperature fill.
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = barColor; strokeWidth = 1.7f * d; strokeCap = Paint.Cap.ROUND
+            }
+            val halfBar = minOf(6f * d, pitch * 0.29f)
+            val cross = minOf(3f * d, pitch * 0.25f)
+            val peak = series.peakRain
+            val ceiling = if (series.probability) 100.0 else peak?.second ?: 0.0
+            fun barHeight(value: Double) = maxOf(4f * d, (value / ceiling).toFloat() * rainH)
+            // Short outings have room to read each value directly above its mark.
+            val labelEveryValue = series.rain.size <= 6 && series.rain.all { (hour, rain) ->
+                val value = rain?.let(series::rainText) ?: "未取得"
+                maxOf(textPaint.measureText(value), textPaint.measureText(forecastHour(hour))) + 8f * d <= pitch
+            }
+            for ((hour, rain) in series.rain) {
+                val cx = x(hour)
+                when (rain) {
+                    null -> {
+                        canvas.drawLine(cx - cross, rainBase - 2 * cross, cx + cross, rainBase, paint)
+                        canvas.drawLine(cx + cross, rainBase - 2 * cross, cx - cross, rainBase, paint)
+                    }
+                    0.0 -> canvas.drawLine(cx - halfBar, rainBase, cx + halfBar, rainBase, paint)
+                    else -> canvas.drawRect(cx - halfBar, rainBase - barHeight(rain), cx + halfBar, rainBase, paint)
+                }
+                if (labelEveryValue) {
+                    val value = rain?.let(series::rainText) ?: "未取得"
+                    val markHeight = if (rain != null && rain > 0.0) barHeight(rain) else 2 * cross
+                    drawLabel(value, hour, rainBase - markHeight - textPaint.descent() - 3f * d)
+                }
+            }
+            if (!labelEveryValue && peak != null && peak.second > 0.0) {
+                drawLabel("${forecastHour(peak.first)} ${series.rainText(peak.second)}", peak.first,
+                    rainBase - barHeight(peak.second) - textPaint.descent() - 3f * d)
+            }
+
+            val lastHour = series.range.last
+            val lastLeft = labelLeft(forecastHour(lastHour), lastHour)
+            var right = -8f * d
+            for (hour in series.range) {
+                if (series.range.count() > 6 && hour != series.range.first && hour != lastHour && hour % 6 != 0) continue
+                val label = forecastHour(hour)
+                val left = labelLeft(label, hour)
+                val edge = left + textPaint.measureText(label)
+                if (left < right + 6f * d ||
+                    (hour != series.range.first && hour != lastHour && edge + 6f * d > lastLeft)) continue
+                canvas.drawText(label, left, labelY, textPaint)
+                right = edge
             }
         }
     }
@@ -3248,6 +3124,7 @@ class MainActivity : Activity() {
      * value changes (v0.1.5): its job is 申告, and the control itself
      * shows the new state.
      */
+    private var developerExpanded = false
     private var settingsAnchor: String? = null
     private var settingsAnnouncement: String? = null
 
@@ -3319,7 +3196,6 @@ class MainActivity : Activity() {
         // still picture of the same state — weather and time still
         // read from the colors and the elements' places.
         col.addView(sectionLabel("空の動き", IconKind.SUN))
-        col.addView(sectionDesc("オフ＝空は静止画になります"))
         val motionValues = listOf(true, false)
         col.addView(sectionCard(
             segmentedControl(
@@ -3339,17 +3215,9 @@ class MainActivity : Activity() {
             showDressUp(this, weather ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         }))
 
-        // 見た目テスト (v0.1.19): the layered person's parts can be
-        // tried out by hand — the user's ask when the parts system
-        // landed (「テスト用に見た目を切り替えれる画面も作って
-        // おいて」). What is chosen there never reaches Home.
-        col.addView(sectionLabel("見た目テスト", IconKind.TEE))
-        col.addView(sectionDesc("今日の人のパーツを切り替えて試せます（ホームには影響しません）"))
-        val openTest = primaryButton("見た目テストを開く") { showPersonTest() }
-        openTest.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        col.addView(sectionCard(openTest))
+        col.addView(disclosure("開発者向け", developerExpanded, { developerExpanded = it }) {
+            sectionCard(primaryButton("見た目テストを開く") { showPersonTest() })
+        })
 
         // Footer carries the version only (v0.1.7): the two attribution
         // lines duplicated the Detail screen, which keeps the active

@@ -13,16 +13,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * The minimum-screen guard (v0.1.43): Home on a 360x640dp screen —
- * the small-phone end of the supported range — under the falling
- * fixture, the day's most demanding fixed stack (the pressure card
- * carries its note, the conclusion carries its gap note). The 2x2
- * answer grid added a second card row in v0.1.43; this test proves
- * the B5 stack still fits one screen with nothing clipped: the
- * last small line （帰り） must end above the tab bar, and the
- * golden records the whole fit for the eye.
- */
+/** Keep return advice and all essential controls readable on a 360dp-wide small phone. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
@@ -50,14 +41,10 @@ class MainActivitySmallScreenTest {
         home!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
-        // The pressure card is up in full, note included.
-        assertNotNull(
-            "pressure card should answer with its state word",
-            ScreenshotSupport.findByText(decor, "下がり気味")
-        )
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.toString().contains("時に低下") })
         val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
         assertTrue(figure.height >= (108 * activity.resources.displayMetrics.density).toInt())
-        val returnAdvice = ScreenshotSupport.textViews(decor).first { it.text.toString().startsWith("帰り") }
+        val returnAdvice = ScreenshotSupport.textViews(decor).first { it.text.toString() == "帰宅までの雨傘" }
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
         scroller.scrollTo(0, scroller.getChildAt(0).height)
         val tabLoc = IntArray(2)

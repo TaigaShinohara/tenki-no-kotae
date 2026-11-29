@@ -22,9 +22,9 @@ internal fun OutingAdvice.personSpec(): PersonSpec? {
     val rank = clothing?.rank ?: return null
     val rain = umbrella?.level ?: return null
     return PersonFigure.spec(
-        rank, rain, uvMax ?: 0.0, snow = hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
-        daytimeFeelAvg = hours.map { it.apparent }.filter { it.isFinite() }.takeIf { it.isNotEmpty() }?.average(),
-        daytimeHumidityAvg = hours.map { it.humidity }.filter { it in 0..100 }.takeIf { it.isNotEmpty() }?.average()
+        rank, rain, uvMax ?: 0.0, snow = decisionEntries.any { it.weatherCode in PersonFigure.SNOW_CODES },
+        daytimeFeelAvg = decisionEntries.map { it.apparent }.filter { it.isFinite() }.takeIf { it.isNotEmpty() }?.average(),
+        daytimeHumidityAvg = decisionEntries.map { it.humidity }.filter { it in 0..100 }.takeIf { it.isNotEmpty() }?.average()
     )
 }
 
