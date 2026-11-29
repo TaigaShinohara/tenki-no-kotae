@@ -2543,6 +2543,7 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         person.contentDescription = buildString {
             append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothing.title else personSpec.top.label)
+            if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             if (personSpec.wearsRaincoat) append("、レインコートを着ている")
             when (personSpec.held) {
@@ -3460,7 +3461,7 @@ class MainActivity : Activity() {
         ))
 
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
-        col.addView(sectionCard(primaryButton("服とマフラーを選ぶ") {
+        col.addView(sectionCard(primaryButton("髪型と服を選ぶ") {
             val today = forecast?.day(todayStr())
             val tomorrow = forecast?.day(shiftedStr(1))
             val displayTomorrow = Rules.resolveHomeDay(nowHourTokyo(), homeManualToday,

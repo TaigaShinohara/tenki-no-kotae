@@ -65,6 +65,81 @@ class DressUpTest {
         }
     }
 
+    @Test fun unknownHairKeepsTheSavedOutfit() {
+        val outfit = DressUp(DressTop.STRIPE, DressScarf.MILK)
+        outfit.save(app)
+        app.getSharedPreferences("person_dress_up", 0).edit().putString("hair", "unknown").apply()
+        assertEquals(outfit, DressUp.load(app))
+    }
+
+    @Test fun bareHeadsAreDistinctAndFitTheWidget() {
+        val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 0.0)
+        val margin = 16
+        val w = 192
+        val h = 384
+        val portraits = mutableSetOf<Int>()
+        val sheet = Bitmap.createBitmap(w * 4, h, Bitmap.Config.ARGB_8888)
+        val sheetCanvas = Canvas(sheet)
+        for ((index, hair) in DressHair.entries.withIndex()) {
+            val image = Bitmap.createBitmap(w + 2 * margin, h + 2 * margin, Bitmap.Config.ARGB_8888)
+            PersonComposer.draw(Canvas(image), app, DressUp(hair = hair).wear(base),
+                margin.toFloat(), margin.toFloat(), w.toFloat(), h.toFloat())
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            assertTrue(portraits.add(pixels.contentHashCode()))
+            for (i in pixels.indices) {
+                if (Color.alpha(pixels[i]) == 0) continue
+                check(i % image.width in margin until margin + w && i / image.width in margin until margin + h) {
+                    "Clipped hairstyle: $hair"
+                }
+            }
+            if (hair != DressHair.ORIGINAL) {
+                val cell = Bitmap.createBitmap(image, margin, margin, w, h)
+                sheetCanvas.drawBitmap(cell, ((index - 1) * w).toFloat(), 0f, null)
+            }
+        }
+        ScreenshotSupport.captureGolden(sheet, "hair_bare_heads.png")
+    }
+
+    @Test fun aCapKnitHatOrHoodUsesTheWeatherPortrait() {
+        val outfits = listOf(
+            PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 7.0),
+            PersonFigure.spec(6, Rules.UmbrellaLevel.NONE, 0.0, snow = true),
+            PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0)
+        )
+        fun render(spec: PersonSpec) = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888).also {
+            PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 192f, 384f)
+        }
+        for (weather in outfits) {
+            val expected = render(weather)
+            for (hair in DressHair.entries) {
+                val dressed = DressUp(hair = hair).wear(weather)
+                assertEquals(hair, dressed.hair)
+                assertTrue("$hair / ${weather.head}", expected.sameAs(render(dressed)))
+            }
+        }
+    }
+
+    @Test fun widgetUsesSavedHairOnAHatlessDay() {
+        WidgetSnapshot.save(app, WidgetSnapshot.Data(
+            city = "大阪", headline = "晴れ", clothing = "シャツ", umbrella = "不要", sunscreen = "不要",
+            rank = 1, umbrellaLevel = Rules.UmbrellaLevel.NONE.name, uvMax = 1.0, accentDark = 0, updatedAt = 0L
+        ))
+        val manager = AppWidgetManager.getInstance(app)
+        val widget = shadowOf(manager)
+        val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 1.0)
+        for (hair in DressHair.entries) {
+            DressUp(hair = hair).save(app)
+            TenkiWidgetProvider.requestUpdate(app)
+            val view = widget.getViewFor(id).findViewById<ImageView>(R.id.widget_person)
+            val actual = (view.drawable as BitmapDrawable).bitmap
+            val expected = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
+            PersonComposer.draw(Canvas(expected), app, base.copy(hair = hair), 0f, 0f, 192f, 384f)
+            assertTrue(hair.label, expected.sameAs(actual))
+        }
+    }
+
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
         ScreenshotSupport.repinClock()
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -82,27 +157,32 @@ class DressUpTest {
         val initial = widgetImage()
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
-        ScreenshotSupport.findByText(decor, "服とマフラーを選ぶ")!!.performClick()
+        ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         val dialogViews = ScreenshotSupport.allViews(dialog.window!!.decorView)
         val pickers = dialogViews.filterIsInstance<Spinner>()
         val preview = dialogViews.filterIsInstance<PersonView>().single()
         pickers[0].setSelection(DressTop.CABLE.ordinal)
         pickers[1].setSelection(DressScarf.BERRY.ordinal)
+        pickers[2].setSelection(DressHair.GALE.ordinal)
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(DressHair.GALE, preview.spec.visibleHair)
+        assertEquals(PersonHeld.NONE, preview.spec.held)
+        assertFalse(preview.spec.sunglasses || preview.spec.wearsRaincoat)
         assertEquals(DressTop.CABLE, preview.spec.top)
         assertEquals(DressScarf.BERRY, preview.spec.scarf)
         assertFalse(initial.sameAs(widgetImage()))
         val selected = DressUp.load(app)
-        assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY), selected)
+        assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY, DressHair.GALE), selected)
         pickers[0].setSelection(DressTop.AUTO.ordinal)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(DressUp(scarf = DressScarf.BERRY), DressUp.load(app))
+        assertEquals(DressUp(scarf = DressScarf.BERRY, hair = DressHair.GALE), DressUp.load(app))
         dialog.dismiss()
         first.pause().stop().destroy()
         val again = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ScreenshotSupport.awaitSettled(again)
         val home = ScreenshotSupport.allViews(again.window.decorView).filterIsInstance<PersonView>().single()
+        assertEquals(DressHair.GALE, home.spec.hair)
         assertEquals(DressScarf.BERRY, home.spec.scarf)
         assertTrue(home.contentDescription.contains(DressScarf.BERRY.label))
         TenkiWidgetProvider().onUpdate(app, manager, intArrayOf(id))
