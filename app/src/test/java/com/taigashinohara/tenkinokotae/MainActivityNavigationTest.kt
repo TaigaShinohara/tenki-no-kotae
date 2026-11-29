@@ -132,4 +132,24 @@ class MainActivityNavigationTest {
             ScreenshotSupport.findByText(activity.window.decorView, "地点")
         )
     }
+
+    @Test
+    fun manualNeckChoiceIsVisibleOnWinterCoatsAndHood() {
+        val decor = launch().window.decorView
+        ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
+        ScreenshotSupport.findByText(decor, "見た目テストを開く")!!.performClick()
+        for (outfit in listOf("5", "6", "雨")) {
+            ScreenshotSupport.findByText(decor, outfit)!!.performClick()
+            val pictures = listOf("なし", "マフラー", "タオル").map { choice ->
+                val neckControls = ScreenshotSupport.findByText(decor, "タオル")!!.parent as android.view.ViewGroup
+                ScreenshotSupport.findByText(neckControls, choice)!!.performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
+                ScreenshotSupport.drawToBitmap(figure)
+            }
+            assertTrue("All three neck selections must be visible on outfit $outfit",
+                !pictures[0].sameAs(pictures[1]) && !pictures[1].sameAs(pictures[2]) && !pictures[0].sameAs(pictures[2]))
+            pictures.forEach { it.recycle() }
+        }
+    }
 }
