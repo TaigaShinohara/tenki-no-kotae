@@ -103,6 +103,18 @@ class WeatherApiTest {
         assertEquals(0.0, d1.hour(13)!!.precip, 0.001)
     }
 
+    @Test fun windUnitsRespectOldCacheAndNewResponses() {
+        fun read(unit: String?, speed: Double): Double {
+            val response = JSONObject(twoDayJson())
+            if (unit != null) response.put("hourly_units", JSONObject().put("wind_speed_10m", unit))
+            response.getJSONObject("hourly").getJSONArray("wind_speed_10m").put(0, speed)
+            return WeatherApi.parse(response).days.first().hours.first().wind
+        }
+        assertEquals(10.0, read(null, 36.0), 0.001)
+        assertEquals(10.0, read("km/h", 36.0), 0.001)
+        assertEquals(10.0, read("m/s", 10.0), 0.001)
+    }
+
     @Test fun parse_precipProbNullMixed() {
         val f = WeatherApi.parse(JSONObject(twoDayJson()))
         val d1 = f.day("2026-11-18")!!

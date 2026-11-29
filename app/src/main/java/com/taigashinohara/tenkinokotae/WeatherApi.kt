@@ -342,7 +342,7 @@ object WeatherApi {
             "relative_humidity_2m,uv_index" +
             "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max," +
             "uv_index_max,sunrise,sunset" +
-            "&past_days=1&forecast_days=3&timezone=$tz"
+            "&past_days=1&forecast_days=3&wind_speed_unit=ms&timezone=$tz"
         return fetchWithBudget(
             budgetMs = 35_000L, maxAttempts = 3,
             isCancelled = isCancelled, registerConnection = registerConnection
@@ -362,7 +362,13 @@ object WeatherApi {
         val hPres = hourly.getJSONArray("pressure_msl")
         val hWind = hourly.getJSONArray("wind_speed_10m")
         val hHum = hourly.getJSONArray("relative_humidity_2m")
-        val hUv = hourly.getJSONArray("uv_index")
+        val hUv = hourly.optJSONArray("uv_index")
+        // Responses cached before wind_speed_unit=ms used Open-Meteo's default km/h.
+        val windScale = when (root.optJSONObject("hourly_units")?.optString("wind_speed_10m", "km/h")) {
+            "m/s" -> 1.0
+            "km/h", null -> 1.0 / 3.6
+            else -> Double.NaN
+        }
 
         val hoursByDate = linkedMapOf<String, MutableList<HourEntry>>()
         for (i in 0 until hTime.length()) {
@@ -371,15 +377,15 @@ object WeatherApi {
             val hour = t.substring(11, 13).toInt()
             val entry = HourEntry(
                 hour = hour,
-                temp = hTemp.optDouble(i, 0.0),
-                apparent = hApp.optDouble(i, 0.0),
+                temp = hTemp.optDouble(i, Double.NaN),
+                apparent = hApp.optDouble(i, Double.NaN),
                 precipProb = if (hProb.isNull(i)) null else hProb.optDouble(i, 0.0).toInt(),
-                precip = hPrec.optDouble(i, 0.0),
+                precip = hPrec.optDouble(i, Double.NaN),
                 weatherCode = hCode.optInt(i, 0),
-                pressure = hPres.optDouble(i, 1013.0),
-                wind = hWind.optDouble(i, 0.0),
+                pressure = hPres.optDouble(i, Double.NaN),
+                wind = hWind.optDouble(i, Double.NaN) * windScale,
                 humidity = hHum.optDouble(i, 0.0).toInt(),
-                uv = hUv.optDouble(i, 0.0)
+                uv = hUv?.optDouble(i, Double.NaN) ?: Double.NaN
             )
             hoursByDate.getOrPut(date) { mutableListOf() }.add(entry)
         }
@@ -389,7 +395,7 @@ object WeatherApi {
         val dTMax = daily.getJSONArray("temperature_2m_max")
         val dTMin = daily.getJSONArray("temperature_2m_min")
         val dAMax = daily.getJSONArray("apparent_temperature_max")
-        val dUvMax = daily.getJSONArray("uv_index_max")
+        val dUvMax = daily.optJSONArray("uv_index_max")
         val dSunrise = daily.getJSONArray("sunrise")
         val dSunset = daily.getJSONArray("sunset")
 
@@ -400,10 +406,10 @@ object WeatherApi {
                 DayForecast(
                     date = date,
                     hours = hoursByDate[date] ?: emptyList(),
-                    tempMax = dTMax.optDouble(i, 0.0),
-                    tempMin = dTMin.optDouble(i, 0.0),
-                    apparentMax = dAMax.optDouble(i, 0.0),
-                    uvMax = dUvMax.optDouble(i, 0.0),
+                    tempMax = dTMax.optDouble(i, Double.NaN),
+                    tempMin = dTMin.optDouble(i, Double.NaN),
+                    apparentMax = dAMax.optDouble(i, Double.NaN),
+                    uvMax = dUvMax?.optDouble(i, Double.NaN) ?: Double.NaN,
                     sunrise = dSunrise.optString(i, ""),
                     sunset = dSunset.optString(i, "")
                 )

@@ -1849,10 +1849,10 @@ class MainActivity : Activity() {
      * screens draw the same state (the v0.1.10 rule).
      */
     private fun pressureIcon(pres: Rules.PressureAdvice): IconKind = when {
-        pres.level >= 2 -> IconKind.PRESSURE_STEEP
-        pres.level == 1 -> IconKind.PRESSURE_FALL
-        pres.level == 0 -> IconKind.PRESSURE_SLIGHT
-        pres.state == "上がり気味" -> IconKind.PRESSURE_RISE
+        pres.state == "急降下" -> IconKind.PRESSURE_STEEP
+        pres.state == "下がり気味" -> IconKind.PRESSURE_FALL
+        pres.state == "少し下がり気味" -> IconKind.PRESSURE_SLIGHT
+        pres.state.endsWith("上がり気味") -> IconKind.PRESSURE_RISE
         else -> IconKind.PRESSURE_STABLE
     }
 
@@ -2248,56 +2248,29 @@ class MainActivity : Activity() {
     }
 
     private fun showHome(f: Forecast) {
-        val today = f.day(todayStr())
-        // The backup source has no yesterday; borrow it from the Open-Meteo
-        // cache when possible, else use the no-yesterday conclusion.
-        val yesterday = f.day(shiftedStr(-1)) ?: backupYesterday
-        val tomorrow = f.day(shiftedStr(1))
-        if (today == null) { showError("今日のデータがありません", network = false); return }
-
-        // Night mode (v0.1.36, the user's request — 夜見たときは明日を):
-        // from Rules.NIGHT_SWITCH_HOUR on, Home's main display becomes
-        // tomorrow. Everything the screen is made of — the conclusion,
-        // the four answers, the gap note and
-        // 今日の人 — is generated from the *displayed* day, and the
-        // comparison base shifts with it: tomorrow is measured against
-        // today with the same matched-hours rule (Rules.conclusion's
-        // base / dayWord). Tonight itself is not erased: it stays as
-        // one small line (Rules.tonightLine). When tomorrow's data is
-        // not really there, Home stays on today and says why in the
-        // small lines — a tomorrow display is never faked from absent
-        // data. The sky and the widget snapshot keep describing today
-        // (the sky is *now*; the widget is today's glance) — only
-        // Home's main display turns.
-        val hourNow = nowHourTokyo()
-        val tomorrowUsable = tomorrow != null && tomorrow.hours.isNotEmpty()
-        val tomorrowMode = Rules.resolveHomeDay(hourNow, homeManualToday, tomorrowUsable) ==
-            Rules.HomeDay.TOMORROW
-        val nightNoTomorrow = !tomorrowMode && !homeManualToday &&
-            Rules.autoHomeDay(hourNow) == Rules.HomeDay.TOMORROW && !tomorrowUsable
-        val disp = if (tomorrowMode) tomorrow!! else today
-        val prev = if (tomorrowMode) today else yesterday
-        val dispWord = if (tomorrowMode) "明日" else "今日"
-        val prevWord = if (tomorrowMode) "今日" else "昨日"
-
-        // The displayed day's four answers, computed once: the cards
-        // and the person read the same values. (The widget snapshot
-        // computes its own from today, further down.)
-        val clothing = Rules.clothing(disp, feelOffset())
-        val umb = Rules.umbrella(disp)
-        val sun = Rules.sunscreen(disp.uvMax)
-        // The pressure advice and the gap note are also computed here,
-        // ahead of the views: since v0.1.18 the person's height is
-        // sized from the day's fixed parts (homeFixedHeightDp), and
-        // whether these two exist is part of that sum. The card grid
-        // further down reads the same values.
+        val calendarDate = LocalDate.parse(todayStr())
+        val hours = prefs.outingHours()
+        val active = hours.activeDate(calendarDate, Instant.ofEpochMilli(nowMillis()).atZone(ZoneId.of("Asia/Tokyo")).toLocalTime())
+        val tomorrowDate = calendarDate.plusDays(1)
+        val tomorrow = f.day(tomorrowDate.toString())
+        val wantsTomorrow = hours.end >= hours.start && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR && !homeManualToday
+        val tomorrowMode = wantsTomorrow && tomorrow?.hours?.isNotEmpty() == true
+        val nightNoTomorrow = wantsTomorrow && !tomorrowMode
+        val date = if (tomorrowMode) tomorrowDate else active
+        val dispWord = when (date) {
+            tomorrowDate -> "明日"
+            calendarDate -> "今日"
+            else -> "昨夜から"
+        }
+        val comparison = backupYesterday?.takeIf { f.day(it.date) == null }?.let { Forecast(f.days + it) } ?: f
+        val advice = outingAdvice(comparison, date, hours, feelOffset(), if (tomorrowMode) "今日" else "昨日")
+        val disp = f.day(date.toString()) ?: f.day(calendarDate.toString())
+            ?: run { showError("外出の予報がありません", network = false); return }
+        val clothing = advice.clothing
+        val umb = advice.umbrella
+        val sun = advice.sunscreen
         val pres = Rules.pressure(disp, sensitivity())
-        val gapNoteText = Rules.gapNote(disp)
-        // The top pressure advice line (v0.1.44): present exactly
-        // on the days the pressure card carries its note, and part
-        // of the fixed parts like the gap note — its sentence and
-        // its wrapped line count are settled here, ahead of the
-        // person's sizing.
+        val gapNoteText = advice.layerNote
         val pressureLineText = pressureAdviceText(pres)
         val pressureLineCount = pressureAdviceLines(pressureLineText)
         // Editorial layout (v0.1.13, the B5 pattern; glass cards
@@ -2375,11 +2348,7 @@ class MainActivity : Activity() {
         val conclusionGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val conclusionText = if (prev != null) {
-            Rules.conclusion(disp, prev, feelOffset(), base = prevWord, dayWord = dispWord)
-        } else {
-            Rules.conclusionNoYesterday(disp, feelOffset(), dispWord)
-        }
+        val conclusionText = advice.conclusion
         val sentences = conclusionSentences(conclusionText)
         // v0.1.17: the size is fitted by measurement so the two
         // sentences land on two lines (fitConclusion); a fitted line
@@ -2479,9 +2448,10 @@ class MainActivity : Activity() {
         // their wrapped line count is one of the fixed parts the
         // person's sizing subtracts (chipAnswerLines). The chips
         // below read the same strings.
-        val clothingChip = clothing.title.replace(" ＋ ", "＋").replace(" ／ ", "／")
-        val umbChip = umb.title
-        val sunChip = sun.title.removePrefix("日焼け止めは").removePrefix("日焼け止め")
+        val clothingChip = (clothing?.title ?: "服装は未判定").replace(" ＋ ", "＋").replace(" ／ ", "／")
+        val umbChip = umb?.title ?: "雨の予報が不足"
+        val rainTiming = umb?.takeIf { it.level != Rules.UmbrellaLevel.NONE }?.note.orEmpty()
+        val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
             .replace(" ＋ ", "＋")
         // How many small lines the displayed day has — counted under
         // the same conditions the lines block below adds them. The
@@ -2492,7 +2462,7 @@ class MainActivity : Activity() {
         // v0.1.43: pressure no longer takes a small line — it is
         // the fourth answer card now — so it leaves this count.
         val smallLineCount = (if (backupMode) 1 else 0) + (if (staleCache) 1 else 0) +
-            (if (nightNoTomorrow) 1 else 0) + 1 +
+            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) + 1 +
             (if (!tomorrowMode && tomorrow != null) 1 else 0)
         // The person's full variation (v0.1.19): the layered spec
         // also reads the day's snow codes and the 9–18時 feel /
@@ -2501,23 +2471,13 @@ class MainActivity : Activity() {
         // of the height budget, so the spec comes before the sizing.
         // Night mode dresses the person for the displayed day —
         // tomorrow (v0.1.36).
-        val personSpec = DressUp.load(this).wear(PersonFigure.spec(
-            clothing.rank, umb.level, disp.uvMax,
-            snow = disp.hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
-            daytimeFeelAvg = Rules.daytimeFeelAvg(disp),
-            daytimeHumidityAvg = Rules.daytimeHumidityAvg(disp)
-        ))
-        // The card grid's shared sizes and line counts (v0.1.43;
-        // fitted sizes since v0.1.44): the four answers measured
-        // together at the day's fitted answer size, and the
-        // pressure note's wrap at its fitted size — all fixed parts
-        // of the day, and the grid built below takes its card
-        // height and its text sizes from the same numbers.
+        val weatherPerson = advice.personSpec()
+        val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         val cardAnswers = listOf(clothingChip, umbChip, sunChip, pres.state)
         val answerSize = fitAnswerTextSize(cardAnswers)
         val cardAnswerLines = chipAnswerLines(cardAnswers, answerSize)
-        val noteSize = fitNoteTextSize(pres.note)
-        val noteLines = cardNoteLines(pres.note, noteSize)
+        val noteSize = minOf(fitNoteTextSize(pres.note), fitNoteTextSize(rainTiming))
+        val noteLines = maxOf(cardNoteLines(pres.note, noteSize), cardNoteLines(rainTiming, noteSize))
         val cardH = answerCardHeightDp(cardAnswerLines, noteLines, answerSize, noteSize)
         val personH = PersonFigure.heightDp(
             homeColumnHeightDp(),
@@ -2543,8 +2503,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val person = PersonView(this, personSpec)
+        if (weatherPerson == null) personRow.visibility = View.GONE
         person.contentDescription = buildString {
-            append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothing.title else personSpec.top.label)
+            append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothingChip else personSpec.top.label)
             if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             if (personSpec.wearsRaincoat) append("、レインコートを着ている")
@@ -2606,18 +2567,18 @@ class MainActivity : Activity() {
         val cardLp = { LinearLayout.LayoutParams(0, dp(cardH.roundToInt()), 1f) }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(
-            answerChip(clothingIcon(clothing.rank), "服装", clothingChip, answerSizeSp = answerSize),
+            answerChip(clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART, "服装", clothingChip, answerSizeSp = answerSize),
             cardLp()
         )
         row1.addView(
-            answerChip(umbrellaIcon(umb.level), "傘", umbChip, answerSizeSp = answerSize),
+            answerChip(umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART, "傘", umbChip, rainTiming, answerSizeSp = answerSize, noteSizeSp = noteSize),
             cardLp().apply { leftMargin = dp(8) }
         )
         grid.addView(row1)
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(
             answerChip(
-                sunscreenIcon(disp.uvMax), "日焼け止め", sunChip, answerSizeSp = answerSize
+                advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART, "日焼け止め", sunChip, answerSizeSp = answerSize
             ), cardLp()
         )
         row2.addView(
@@ -2684,22 +2645,20 @@ class MainActivity : Activity() {
                 skyHaloSmall(this)
             })
         }
-        // v0.1.43: the pressure small line is gone — pressure is
-        // the fourth answer card above now (it sat here as the
-        // α-frame since v0.1.13). Since v0.1.44 its advice sentence
-        // also rides at the top, in the conclusion block (the
-        // user's word); the full sentence (title, timing, action)
-        // still lives on Detail's pressure section.
+        advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
         if (tomorrowMode) {
-            // Tonight survives as one line (v0.1.36): the moon mark,
-            // today's evening material in tonight's words. The 帰り /
-            // 明日 lines belong to the today display and are not
-            // repeated here.
-            addLine(smallLine(IconKind.MOON, "今夜", Rules.tonightLine(today), ink))
+            val tonight = outingAdvice(f, calendarDate, hours, feelOffset())
+            if (nowHourTokyo() <= hours.end) {
+                val nightText = if (tonight.returnLine.startsWith("帰り：")) {
+                    "今夜：" + tonight.returnLine.substringAfter("帰り：")
+                } else tonight.returnLine
+                addLine(smallLine(IconKind.MOON, "今夜", nightText, sub))
+            }
         } else {
-            addLine(smallLine(IconKind.MOON, "帰り", Rules.eveningLine(disp), ink))
-            if (tomorrow != null) {
-                addLine(smallLine(IconKind.SUN, "明日", Rules.tomorrowLine(today, tomorrow), sub))
+            addLine(smallLine(IconKind.MOON, "帰り", advice.returnLine, ink))
+            if (tomorrow != null && date == calendarDate) {
+                val next = outingAdvice(f, tomorrowDate, hours, feelOffset(), "今日")
+                addLine(smallLine(IconKind.SUN, "明日", "明日：" + (next.umbrella?.title ?: "雨の予報が不足"), sub))
             }
         }
         col.addView(lines)
@@ -2725,14 +2684,12 @@ class MainActivity : Activity() {
         // turn the widget (v0.1.36): the snapshot is always *today's*
         // answers, computed from today here even while Home's main
         // display shows tomorrow.
-        val snapClothing = Rules.clothing(today, feelOffset())
-        val snapUmb = Rules.umbrella(today)
-        val snapSun = Rules.sunscreen(today.uvMax)
-        val snapConclusion = if (yesterday != null) {
-            Rules.conclusion(today, yesterday, feelOffset())
-        } else {
-            Rules.conclusionNoYesterday(today, feelOffset())
-        }
+        val today = f.day(calendarDate.toString()) ?: return
+        val snap = if (active == date) advice else outingAdvice(f, active, hours, feelOffset())
+        val snapClothing = snap.clothing ?: return
+        val snapUmb = snap.umbrella ?: return
+        val snapSun = snap.sunscreen
+        val snapConclusion = snap.conclusion
         WidgetSnapshot.save(
             this,
             WidgetSnapshot.Data(
@@ -2740,12 +2697,12 @@ class MainActivity : Activity() {
                 headline = conclusionSentences(snapConclusion).firstOrNull() ?: snapConclusion,
                 clothing = snapClothing.title.replace(" ＋ ", "＋").replace(" ／ ", "／"),
                 umbrella = snapUmb.title,
-                sunscreen = snapSun.title.removePrefix("日焼け止めは")
+                sunscreen = (snapSun?.title ?: "未取得").removePrefix("日焼け止めは")
                     .removePrefix("日焼け止め").replace(" ＋ ", "＋"),
                 rank = snapClothing.rank,
                 umbrellaLevel = snapUmb.level.name,
-                uvMax = today.uvMax,
-                snow = today.hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
+                uvMax = snap.uvMax ?: 0.0,
+                snow = snap.hours.any { it.weatherCode in PersonFigure.SNOW_CODES },
                 daytimeFeelAvg = Rules.daytimeFeelAvg(today),
                 daytimeHumidityAvg = Rules.daytimeHumidityAvg(today),
                 accentDark = toneFor(Rules.daytimeAvg(today), dark = true).accent,
@@ -2795,7 +2752,7 @@ class MainActivity : Activity() {
         }, 50L + views.size * 70L + 320L)
     }
 
-    private fun fmt(v: Double): String = String.format("%.1f", v)
+    private fun fmt(v: Double): String = if (v.isFinite()) String.format("%.1f", v) else "未取得"
 
     private fun detailRow(parent: LinearLayout, label: String, value: String) {
         val row = LinearLayout(this).apply {
@@ -2989,7 +2946,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(16), 0, dp(4))
         })
         val chart = TempChartView(
-            this, sortedHours, hasProb, nowHour,
+            this, sortedHours.filter { it.apparent.isFinite() }, hasProb, nowHour,
             lineColor = ink,
             fillColor = withAlpha(skyTint, if (isDark) 95 else 115),
             barColor = withAlpha(sub, 115),
@@ -2999,9 +2956,10 @@ class MainActivity : Activity() {
         chart.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(132)
         )
-        if (sortedHours.isNotEmpty()) {
-            val maxE = sortedHours.maxByOrNull { it.apparent }!!
-            val minE = sortedHours.minByOrNull { it.apparent }!!
+        val measuredTemps = sortedHours.filter { it.apparent.isFinite() }
+        if (measuredTemps.isNotEmpty()) {
+            val maxE = measuredTemps.maxByOrNull { it.apparent }!!
+            val minE = measuredTemps.minByOrNull { it.apparent }!!
             chart.contentDescription =
                 "体感温度のグラフ。最高 ${fmt(maxE.apparent)}℃（${maxE.hour}時）、" +
                 "最低 ${fmt(minE.apparent)}℃（${minE.hour}時）"
@@ -3034,7 +2992,7 @@ class MainActivity : Activity() {
             })
         }
         presCard.addView(presHead)
-        val spark = PressureSparkView(this, sortedHours.map { it.pressure }, lineColor = ink)
+        val spark = PressureSparkView(this, sortedHours.map { it.pressure }.filter { it.isFinite() }, lineColor = ink)
         spark.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
         ).apply { topMargin = dp(8) }
@@ -3182,12 +3140,10 @@ class MainActivity : Activity() {
                 textSize = 16f; setTextColor(ink)
                 setTypeface(null, Typeface.BOLD)
             })
-            val tClothing = Rules.clothing(tomorrow, feelOffset())
-            val tUmb = Rules.umbrella(tomorrow)
-            val tSun = Rules.sunscreen(tomorrow.uvMax)
-            detailRow(tCard, "服装", tClothing.title)
-            detailRow(tCard, "傘", "${tUmb.title}（${tUmb.note}）")
-            detailRow(tCard, "日焼け止め", tSun.title)
+            val next = outingAdvice(f, LocalDate.parse(tomorrow.date), prefs.outingHours(), feelOffset(), "今日")
+            detailRow(tCard, "服装", next.clothing?.title ?: "未判定")
+            detailRow(tCard, "傘", next.umbrella?.let { "${it.title}（${it.note}）" } ?: "予報が不足")
+            detailRow(tCard, "日焼け止め", next.sunscreen?.title ?: "UVは未取得")
             detailRow(
                 tCard, "気温",
                 "最高 ${fmt(tomorrow.tempMax)}℃ ／ 最低 ${fmt(tomorrow.tempMin)}℃"
@@ -3270,7 +3226,7 @@ class MainActivity : Activity() {
             val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = barColor; style = Paint.Style.FILL
             }
-            val maxAmount = (hours.maxOfOrNull { it.precip } ?: 0.0).coerceAtLeast(0.1)
+            val maxAmount = (hours.map { it.precip }.filter { it.isFinite() }.maxOrNull() ?: 0.0).coerceAtLeast(0.1)
             val barW = plotW / (span + 1) * 0.55f
             for (e in hours) {
                 val frac = if (probMode) {
@@ -3278,7 +3234,7 @@ class MainActivity : Activity() {
                 } else {
                     e.precip / maxAmount
                 }
-                if (frac <= 0.0) continue
+                if (!frac.isFinite() || frac <= 0.0) continue
                 val bh = (frac * plotH * 0.45).toFloat()
                 val cx = x(e.hour)
                 canvas.drawRect(cx - barW / 2, baseY - bh, cx + barW / 2, baseY, barPaint)
@@ -3417,6 +3373,14 @@ class MainActivity : Activity() {
         col.addView(sectionLabel("地点", IconKind.PIN))
         col.addView(sectionCard(cityChips()))
 
+        val hours = prefs.outingHours()
+        col.addView(sectionCard(primaryButton("外出する時間　" + hours.label) {
+            showOutingHoursPicker(this, hours) { selected ->
+                prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
+                showScreen(2)
+            }
+        }))
+
         col.addView(sectionLabel("体感の感じ方", IconKind.SHIRT_LONG))
         col.addView(sectionDesc("寒がり＝1枚厚く／暑がり＝1枚薄く"))
         val feelValues = listOf(1, 0, -1)
@@ -3464,12 +3428,14 @@ class MainActivity : Activity() {
 
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
         col.addView(sectionCard(primaryButton("髪型と服を選ぶ") {
-            val today = forecast?.day(todayStr())
-            val tomorrow = forecast?.day(shiftedStr(1))
-            val displayTomorrow = Rules.resolveHomeDay(nowHourTokyo(), homeManualToday,
-                tomorrow?.hours?.isNotEmpty() == true) == Rules.HomeDay.TOMORROW
-            val day = if (displayTomorrow) tomorrow else today
-            showDressUp(this, previewWeather(day, day?.let { Rules.clothing(it, feelOffset()).rank } ?: 3))
+            val current = forecast
+            val day = LocalDate.parse(todayStr())
+            val selected = prefs.outingHours()
+            val date = if (selected.end >= selected.start && !homeManualToday && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR &&
+                current?.day(day.plusDays(1).toString())?.hours?.isNotEmpty() == true
+            ) day.plusDays(1) else selected.activeDate(day, Instant.ofEpochMilli(nowMillis()).atZone(ZoneId.of("Asia/Tokyo")).toLocalTime())
+            val weather = current?.let { outingAdvice(it, date, selected, feelOffset()).personSpec() }
+            showDressUp(this, weather ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         }))
 
         // 見た目テスト (v0.1.19): the layered person's parts can be

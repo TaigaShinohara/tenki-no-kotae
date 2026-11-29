@@ -109,7 +109,7 @@ class PartialDayTest {
         assertTrue(r.dropMeasured)
         assertEquals(6.0, r.maxDrop6h, 0.001)
         assertEquals(2, r.level)
-        assertEquals("夜にかけて下がっていく", r.timingNote)
+        assertEquals("15〜21時に低下", r.timingNote)
     }
 
     @Test fun pressure_shortSpan_isUnmeasured() {
@@ -121,6 +121,7 @@ class PartialDayTest {
         )
         val r = Rules.pressure(d, 1)
         assertFalse(r.dropMeasured)
+        assertEquals("未測定", r.state)
         assertEquals(0.0, r.maxDrop6h, 0.001)
         // 最低気圧 1011 は閾値未満の低下材料にならないので level は -1
         assertEquals(-1, r.level)
