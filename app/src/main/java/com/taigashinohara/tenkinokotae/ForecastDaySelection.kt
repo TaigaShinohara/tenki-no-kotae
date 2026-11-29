@@ -17,7 +17,7 @@ internal class ForecastDaySelection(private val prefs: SharedPreferences) {
             .putString("forecastSelectedDate", date.toString()).apply()
     }
 
-    fun resolve(forecast: Forecast, today: LocalDate, time: LocalTime, hours: OutingHours): ForecastDates {
+    fun preferredDate(today: LocalDate, time: LocalTime, hours: OutingHours): LocalDate {
         val active = hours.activeDate(today, time)
         val next = active.plusDays(1)
         val evening = hours.end >= hours.start && time.hour >= Rules.NIGHT_SWITCH_HOUR
@@ -25,11 +25,22 @@ internal class ForecastDaySelection(private val prefs: SharedPreferences) {
         val manual = if (prefs.getString("forecastSelectionPeriod", null) == periodKey) {
             prefs.getString("forecastSelectedDate", null)
         } else null
+        return when (manual) {
+            active.toString() -> active
+            next.toString() -> next
+            else -> if (evening) next else active
+        }
+    }
+
+    fun resolve(forecast: Forecast, today: LocalDate, time: LocalTime, hours: OutingHours): ForecastDates {
+        val active = hours.activeDate(today, time)
+        val next = active.plusDays(1)
+        val preferred = preferredDate(today, time, hours)
         val available = hours.offsets.any { offset ->
             forecast.day(next.plusDays((offset / 24).toLong()).toString())?.hour(offset % 24) != null
         }
-        val selected = if (manual == active.toString() || !available) active else if (manual == next.toString() || evening) next else active
-        return ForecastDates(active, next, selected, available, evening && !available && manual == null)
+        val selected = if (available) preferred else active
+        return ForecastDates(active, next, selected, available, preferred == next && !available)
     }
 }
 

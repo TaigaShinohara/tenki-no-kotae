@@ -1076,7 +1076,6 @@ class MainActivity : Activity() {
         lastCalendarDate = calendarDate
         lastOutingDate = activeDate
         lastNight = night
-        if (calendarChanged) homeManualToday = false
 
         val expired = forecast != null && !ForecastStore.valid(forecastFetchedAt, now)
         val refreshDue = now - maxOf(forecastFetchedAt, lastAttemptAt) >= ForecastStore.REFRESH_MS
@@ -1084,6 +1083,7 @@ class MainActivity : Activity() {
         if ((calendarChanged || expired || refreshDue) && !loadInFlight) {
             loadWeather()
         } else if (calendarChanged || boundary || bakedSceneDark?.let { it != isDark } == true) {
+            if (boundary) showCachedForecast(city())
             if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
             showScreen(currentTab)
         }
@@ -1218,8 +1218,8 @@ class MainActivity : Activity() {
     private fun showCachedForecast(target: City): Boolean {
         val now = System.currentTimeMillis()
         val active = ForecastTarget.widget(prefs, nowMillis())
-        val date = if (!homeManualToday && active.date == todayTokyo() && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR)
-            active.date.plusDays(1) else active.date
+        val local = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo)
+        val date = forecastSelection.preferredDate(local.toLocalDate(), local.toLocalTime(), active.hours)
         val record = ForecastStore.latest(prefs, target, now, active.copy(date = date))
             ?: ForecastStore.latest(prefs, target, now) ?: return false
         forecast = record.forecast
@@ -2227,13 +2227,22 @@ class MainActivity : Activity() {
                 setPadding(dp(6), 0, dp(6), 0)
                 background = if (chosen) solidBgStates(accent, 24) else ghostBg(24)
                 contentDescription = "${word}の天気を見る"
+                tag = "forecast-day/$date"
                 isSelected = chosen; isFocusable = true
                 isEnabled = date == days.active || days.nextAvailable
                 setOnClickListener {
                     if (chosen) return@setOnClickListener
+                    val accessibilityFocus = isAccessibilityFocused
+                    val restoreFocus = isFocused || accessibilityFocus
                     forecastSelection.choose(date)
+                    showCachedForecast(city())
                     detailScrollY = 0
                     showScreen(currentTab)
+                    if (restoreFocus) window.decorView.findViewWithTag<View>("forecast-day/$date")?.let { updated ->
+                        if (accessibilityFocus) updated.performAccessibilityAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+                        else updated.requestFocus()
+                    }
                 }
             }
             options.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (chosen) 2f else 1f))
