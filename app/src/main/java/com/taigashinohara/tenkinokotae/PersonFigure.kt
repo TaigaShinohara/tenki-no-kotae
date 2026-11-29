@@ -55,7 +55,7 @@ data class PersonSpec(
     val scarf: DressScarf = DressScarf.AUTO,
     val hair: DressHair = DressHair.ORIGINAL
 ) {
-    val wearsRaincoat: Boolean get() = raincoat && top == DressTop.AUTO
+    val wearsRaincoat: Boolean get() = raincoat
 
     val visibleHair: DressHair
         get() = if (wearsRaincoat || head != PersonHead.NONE) DressHair.ORIGINAL else hair

@@ -2505,7 +2505,8 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         if (weatherPerson == null) personRow.visibility = View.GONE
         person.contentDescription = buildString {
-            append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothingChip else personSpec.top.label)
+            append("${dispWord}の服装：").append(clothingChip)
+            if (personSpec.top != DressTop.AUTO && !personSpec.wearsRaincoat) append("、").append(personSpec.top.label)
             if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             if (personSpec.wearsRaincoat) append("、レインコートを着ている")
