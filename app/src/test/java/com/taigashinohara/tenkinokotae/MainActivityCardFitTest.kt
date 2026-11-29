@@ -70,7 +70,7 @@ class MainActivityCardFitTest {
 
     /** The four answer cards, found through their labels. */
     private fun cards(decor: View): List<ViewGroup> =
-        listOf("服装", "傘", "日焼け止め", "気圧").map { label ->
+        listOf("服装", "帰宅までの雨傘", "日焼け止め", "気圧").map { label ->
             val labelView = ScreenshotSupport.findByText(decor, label)
             assertNotNull("card label $label not found", labelView)
             labelView!!.parent as ViewGroup
@@ -115,7 +115,7 @@ class MainActivityCardFitTest {
     }
 
     /**
-     * The whole stack must still fit: the last small line （明日）
+     * The whole stack must still fit: the last small line （帰り）
      * ends above the tab bar — the guard the SmallScreenTest runs
      * at 360x640, repeated here because the longest day is also the
      * tallest stack (broken conclusion + top pressure line +
@@ -123,22 +123,26 @@ class MainActivityCardFitTest {
      */
     private fun assertStackFits(activity: MainActivity) {
         val decor = activity.window.decorView
-        val tomorrow = ScreenshotSupport.textViews(decor).firstOrNull {
-            it.text?.toString()?.startsWith("明日：") == true
+        val returnAdvice = ScreenshotSupport.textViews(decor).firstOrNull {
+            it.text?.toString()?.startsWith("帰り") == true
         }
-        assertNotNull("the 明日 small line should be present", tomorrow)
+        assertNotNull("the 帰り small line should be present", returnAdvice)
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
+        val day = ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!
+        val before = IntArray(2).also(day::getLocationInWindow)
         scroller.scrollTo(0, scroller.getChildAt(0).height)
+        val after = IntArray(2).also(day::getLocationInWindow)
+        assertTrue("selected date must remain visible while reading the return advice", day.isSelected && before.contentEquals(after))
         val tabLoc = IntArray(2)
         home!!.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
-        tomorrow!!.getLocationInWindow(lineLoc)
+        returnAdvice!!.getLocationInWindow(lineLoc)
         assertTrue(
-            "明日 line bottom (${lineLoc[1] + tomorrow.height}) must stay above " +
+            "帰り line bottom (${lineLoc[1] + returnAdvice.height}) must stay above " +
                 "the tab bar top (${tabLoc[1]})",
-            lineLoc[1] + tomorrow.height <= tabLoc[1]
+            lineLoc[1] + returnAdvice.height <= tabLoc[1]
         )
         scroller.scrollTo(0, 0)
     }

@@ -51,6 +51,59 @@ class MainActivityForecastDatesTest {
         assertNotNull(ScreenshotSupport.findByText(decor, "最低気温"))
     }
 
+    @Test fun widgetTapOpensItsOutingAtNightFromColdStartAndOnRepeatTap() {
+        val app = RuntimeEnvironment.getApplication()
+        ScreenshotSupport.repinNightClock()
+        app.getSharedPreferences("tenki_prefs", 0).edit().putBoolean("skymotion", false).apply()
+        ScreenshotSupport.seedSunnyCache(app)
+        val widget = android.content.Intent(app, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OUTING_DATE, ScreenshotSupport.today().toString())
+        val controller = Robolectric.buildActivity(MainActivity::class.java, widget).setup()
+        try {
+            val activity = controller.get()
+            ScreenshotSupport.awaitSettled(activity)
+            val decor = activity.window.decorView
+            assertTrue(ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!.isSelected)
+            tap(decor, "明日の天気を見る")
+            tap(decor, "設定")
+            controller.newIntent(widget)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(ScreenshotSupport.findByContentDescription(decor, "ホーム")!!.isSelected)
+            assertTrue(ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!.isSelected)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun returnAnswerChangesAtTheNextHourWhileHomeStaysOpen() {
+        val app = RuntimeEnvironment.getApplication()
+        val date = ScreenshotSupport.today()
+        val start = date.atTime(10, 59, 59).atZone(ScreenshotSupport.TOKYO).toInstant().toEpochMilli()
+        var clock = start
+        MainActivity.nowMillis = { clock }
+        val forecast = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = forecast.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        val wet = (0 until times.length()).first { times.getString(it).startsWith("${date}T10:") }
+        hourly.getJSONArray("precipitation").put(wet, 2.0)
+        app.getSharedPreferences("tenki_prefs", 0).edit()
+            .putBoolean("skymotion", false)
+            .putString("cache_大阪", forecast.toString()).putLong("cache_at_大阪", start - 60_000).apply()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            ScreenshotSupport.awaitSettled(activity)
+            fun returnLine() = ScreenshotSupport.textViews(activity.window.decorView).first { it.text.startsWith("帰り：") }.text
+            assertTrue(returnLine().contains("雨傘が必要"))
+            clock += 1_000
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+            assertTrue(returnLine().contains("今から22時の帰宅まで、雨傘は不要"))
+        } finally {
+            controller.pause().stop().destroy()
+            ScreenshotSupport.repinClock()
+        }
+    }
+
     @Test fun manualChoiceSurvivesRecreationAndExpiresAtTheNextAutomaticPeriod() {
         val city = RuntimeEnvironment.getApplication().getSharedPreferences("date-selection-test", 0)
         val f = WeatherApi.parse(org.json.JSONObject(ScreenshotSupport.sunnyCacheJson()))

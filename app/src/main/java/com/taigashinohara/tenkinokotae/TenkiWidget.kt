@@ -42,7 +42,8 @@ object WidgetSnapshot {
         val sunriseMin: Int = 360,
         val sunsetMin: Int = 1080,
         val updatedAt: Long,
-        val outingDate: LocalDate
+        val outingDate: LocalDate,
+        val rainWindow: String = ""
     )
 
     internal fun load(ctx: Context, now: Long): Data? {
@@ -59,7 +60,7 @@ object WidgetSnapshot {
         val forecast = if (previous != null && stored.forecast.day(previous.date) == null) {
             Forecast(stored.forecast.days + previous)
         } else stored.forecast
-        val advice = outingAdvice(forecast, date, hours, prefs.getInt("feel", 0), base)
+        val advice = outingAdvice(forecast, date, hours, prefs.getInt("feel", 0), base, now = local.toLocalDateTime())
         if (advice.hours.isEmpty()) return null
         val sky = stored.forecast.day(local.toLocalDate().toString())
         val temperatures = advice.hours.map { it.apparent }.filter { it.isFinite() }
@@ -67,25 +68,37 @@ object WidgetSnapshot {
             iso?.substringAfter("T", "")?.take(5)?.let { runCatching {
                 java.time.LocalTime.parse(it).toSecondOfDay() / 60
             }.getOrNull() } ?: fallback
+        val rainWindow = if (advice.remainingTrip) {
+            val tomorrow = hours.end < hours.start && local.toLocalDate() == date
+            "今〜${if (tomorrow) "翌" else ""}${hours.end}時"
+        } else {
+            "${hours.start}〜${if (hours.end < hours.start) "翌" else ""}${hours.end}時"
+        }
+        val rainAnswer = when (advice.umbrella?.level) {
+            Rules.UmbrellaLevel.NEED -> "必要"
+            Rules.UmbrellaLevel.FOLDING -> "折りたたみ"
+            Rules.UmbrellaLevel.NONE -> "不要"
+            null -> "予報不足"
+        }
+        val sunscreen = advice.sunscreen?.title?.removePrefix("日焼け止めは")
+            ?.removePrefix("日焼け止め")?.replace(" ＋ ", "＋") ?: "予報不足"
+        val compactSun = if ((advice.uvMax ?: 0.0) >= PersonFigure.PARASOL_UV) {
+            "日焼け止め＋帽子か日傘"
+        } else {
+            "日焼け止め　$sunscreen"
+        }
         return Data(
             city = city.name, outingDate = date,
             headline = advice.conclusion.substringBefore("。") + "。",
             clothing = advice.clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "／") ?: "予報不足",
-            umbrella = advice.umbrella?.title ?: "予報不足",
-            sunscreen = advice.sunscreen?.title?.removePrefix("日焼け止めは")
-                ?.removePrefix("日焼け止め")?.replace(" ＋ ", "＋") ?: "予報不足",
+            umbrella = rainAnswer, rainWindow = rainWindow,
+            sunscreen = sunscreen,
             figure = advice.personSpec(),
             compactAnswers = listOf(
                 "服　" + (advice.clothing?.let { listOf("半袖Tシャツ", "半袖・薄手の長袖", "長袖＋羽織り", "薄手ニット＋上着",
                     "ニット＋コート", "冬コート＋マフラー", "ダウン＋防寒小物")[it.rank] } ?: "予報不足"),
-                "傘　" + when (advice.umbrella?.level) {
-                    Rules.UmbrellaLevel.NEED -> "持っていく"
-                    Rules.UmbrellaLevel.FOLDING -> "折りたたみ"
-                    Rules.UmbrellaLevel.NONE -> "不要"
-                    null -> "予報不足"
-                },
-                "日焼け止め　" + (advice.sunscreen?.title?.removePrefix("日焼け止めは")?.removePrefix("日焼け止め")
-                    ?.substringBefore(" ＋ ") ?: "予報不足")
+                "雨傘 $rainWindow $rainAnswer",
+                compactSun
             ).joinToString("\n"),
             accentDark = accentByRank[Rules.baseRank(temperatures.average())],
             weatherCode = sky?.hour(local.hour)?.weatherCode ?: -1,
@@ -136,19 +149,22 @@ class TenkiWidgetProvider : AppWidgetProvider() {
         private val WIDGET_SUB_DAY = Color.rgb(0x2E, 0x3C, 0x72)
 
         /** Refresh installed widgets after a weather or dress-up change. */
-        fun requestUpdate(context: Context) {
+        fun requestUpdate(context: Context, now: Long = System.currentTimeMillis()) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(
                 ComponentName(context, TenkiWidgetProvider::class.java)
             )
-            renderAll(context, mgr, ids)
+            renderAll(context, mgr, ids, now)
         }
 
         @Synchronized
-        private fun renderAll(context: Context, mgr: AppWidgetManager, ids: IntArray): WidgetSnapshot.Data? {
+        private fun renderAll(
+            context: Context, mgr: AppWidgetManager, ids: IntArray, now: Long = System.currentTimeMillis()
+        ): WidgetSnapshot.Data? {
             if (ids.isEmpty()) return null
-            val data = WidgetSnapshot.load(context, System.currentTimeMillis())
-            for (id in ids) updateOne(context, mgr, id, data)
+            val data = WidgetSnapshot.load(context, now)
+            val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
+            for (id in ids) updateOne(context, mgr, id, data, local)
             return data
         }
 
@@ -175,28 +191,28 @@ class TenkiWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun nowMinutesTokyo(): Int {
-            val cal = java.util.Calendar.getInstance(
-                java.util.TimeZone.getTimeZone("Asia/Tokyo")
-            )
-            return cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 +
-                cal.get(java.util.Calendar.MINUTE)
+        private fun outingLabel(departure: LocalDate, today: LocalDate): String {
+            val afterMidnight = departure < today
+            val day = if (afterMidnight) today else departure
+            val date = day.format(DateTimeFormatter.ofPattern("M/d", Locale.JAPAN))
+            return if (afterMidnight) "${date}の帰宅まで" else "${date}の外出"
         }
 
-        private fun updateOne(context: Context, mgr: AppWidgetManager, id: Int, data: WidgetSnapshot.Data?) {
+        private fun updateOne(
+            context: Context, mgr: AppWidgetManager, id: Int, data: WidgetSnapshot.Data?, local: java.time.ZonedDateTime
+        ) {
             val views = RemoteViews(context.packageName, R.layout.widget_tenki)
             if (data == null) {
                 val prefs = ForecastStore.preferences(context)
-                val local = java.time.ZonedDateTime.now(WidgetSnapshot.tokyo)
                 val date = prefs.outingHours().activeDate(local.toLocalDate(), local.toLocalTime())
-                val label = DateTimeFormatter.ofPattern("M/d", Locale.JAPAN).format(date)
-                views.setTextViewText(R.id.widget_city, "${ForecastStore.city(prefs).name}　${label}の外出")
+                views.setTextViewText(R.id.widget_city, "${ForecastStore.city(prefs).name}　${outingLabel(date, local.toLocalDate())}")
                 views.setViewVisibility(R.id.widget_headline, View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, "外出の予報を取得できていません")
                 views.setTextViewText(R.id.widget_answers, "タップして天気を確認")
                 views.setTextViewText(R.id.widget_updated, "")
                 views.setTextColor(R.id.widget_headline, WIDGET_INK)
-                views.setViewVisibility(R.id.widget_person, android.view.View.GONE)
+                views.setViewVisibility(R.id.widget_person, View.GONE)
+                views.setViewVisibility(R.id.widget_parasol_caption, View.GONE)
             } else {
                 // v0.1.38: the face follows the snapshot's sky, and
                 // every text color is set explicitly per face (the
@@ -217,7 +233,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 val side = (8 * density).toInt()
                 val vertical = if (compact) (3 * density).toInt() else side
                 views.setViewPadding(R.id.widget_root, side, vertical, side, vertical)
-                val face = faceFor(data, nowMinutesTokyo())
+                val face = faceFor(data, local.toLocalTime().toSecondOfDay() / 60)
                 val dayFace = face == WidgetFace.DAY || face == WidgetFace.DAY_WET
                 views.setInt(
                     R.id.widget_root, "setBackgroundResource",
@@ -240,8 +256,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     R.id.widget_updated,
                     if (dayFace) WIDGET_SUB_DAY else WIDGET_UPDATED_NIGHT
                 )
-                val dateText = DateTimeFormatter.ofPattern("M/d", Locale.JAPAN).format(data.outingDate)
-                views.setTextViewText(R.id.widget_city, "${data.city}　${dateText}の外出")
+                views.setTextViewText(R.id.widget_city, "${data.city}　${outingLabel(data.outingDate, local.toLocalDate())}")
                 views.setViewVisibility(R.id.widget_headline, if (compact) View.GONE else View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, data.headline)
                 // The day's color headlines only the night faces:
@@ -254,20 +269,36 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 )
                 views.setTextViewText(
                     R.id.widget_answers,
-                    if (compact) data.compactAnswers else "服装：${data.clothing}\n傘：${data.umbrella}\n日焼け止め：${data.sunscreen}"
+                    if (compact) data.compactAnswers else "服装：${data.clothing}\n雨傘 ${data.rainWindow}：${data.umbrella}\n日焼け止め：${data.sunscreen}"
                 )
                 val time = DateTimeFormatter.ofPattern("M/d H:mm", Locale.JAPAN)
                     .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(data.updatedAt))
                 views.setTextViewText(R.id.widget_updated, "$time 取得")
                 views.setViewVisibility(R.id.widget_person,
                     if (showFigure && data.figure != null) View.VISIBLE else View.GONE)
-                if (showFigure) data.figure?.let { views.setImageViewBitmap(R.id.widget_person, personBitmap(context, it)) }
+                views.setViewVisibility(R.id.widget_parasol_caption,
+                    if (showFigure && data.figure?.held == PersonHeld.PARASOL) View.VISIBLE else View.GONE)
+                views.setTextColor(R.id.widget_parasol_caption, if (dayFace) WIDGET_INK_DAY else WIDGET_INK)
+                if (showFigure) data.figure?.let { figure ->
+                    val description = when (figure.held) {
+                        PersonHeld.OPEN -> "雨傘をさした外出の服装"
+                        PersonHeld.FOLDED -> "折りたたみの雨傘を持った外出の服装"
+                        PersonHeld.PARASOL -> "日差し対策で日傘をさした外出の服装"
+                        PersonHeld.UCHIWA -> "うちわを持った外出の服装"
+                        PersonHeld.NONE -> "外出の服装"
+                    }
+                    views.setContentDescription(R.id.widget_person, description)
+                    views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure))
+                }
             }
+            val outingDate = data?.outingDate?.toString()
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (outingDate == null) action = MainActivity.ACTION_REFRESH_WIDGET
+                else putExtra(MainActivity.EXTRA_OUTING_DATE, outingDate)
             }
             val pending = PendingIntent.getActivity(
-                context, 0, intent,
+                context, id, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_root, pending)

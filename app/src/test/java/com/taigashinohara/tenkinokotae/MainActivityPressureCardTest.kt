@@ -77,10 +77,10 @@ class MainActivityPressureCardTest {
         assertNotNull(ScreenshotSupport.textViews(decor).firstOrNull {
             it.text.toString().contains("時に低下") && it.text.toString().contains("予定")
         })
-        val tomorrow = ScreenshotSupport.textViews(decor).firstOrNull {
-            it.text?.toString()?.startsWith("明日：") == true
+        val returnAdvice = ScreenshotSupport.textViews(decor).firstOrNull {
+            it.text?.toString()?.startsWith("帰り") == true
         }
-        assertNotNull("the 明日 small line should be present", tomorrow)
+        assertNotNull("the 帰り small line should be present", returnAdvice)
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
@@ -88,11 +88,11 @@ class MainActivityPressureCardTest {
         val tabLoc = IntArray(2)
         home!!.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
-        tomorrow!!.getLocationInWindow(lineLoc)
+        returnAdvice!!.getLocationInWindow(lineLoc)
         org.junit.Assert.assertTrue(
-            "明日 line bottom (${lineLoc[1] + tomorrow.height}) must stay above " +
+            "帰り line bottom (${lineLoc[1] + returnAdvice.height}) must stay above " +
                 "the tab bar top (${tabLoc[1]})",
-            lineLoc[1] + tomorrow.height <= tabLoc[1]
+            lineLoc[1] + returnAdvice.height <= tabLoc[1]
         )
         scroller.scrollTo(0, 0)
         capture(activity, "home_pressure.png")

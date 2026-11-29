@@ -3,6 +3,7 @@ package com.taigashinohara.tenkinokotae
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -27,7 +28,7 @@ import android.widget.TextView
 import java.net.HttpURLConnection
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -685,6 +686,9 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        internal const val ACTION_REFRESH_WIDGET = "com.taigashinohara.tenkinokotae.REFRESH_WIDGET"
+        internal const val EXTRA_OUTING_DATE = "com.taigashinohara.tenkinokotae.OUTING_DATE"
+
         /**
          * Test seam, the same pattern as SkyView.clockMillis: the
          * funnel through which the screen logic reads "now" (hour,
@@ -701,8 +705,8 @@ class MainActivity : Activity() {
         internal var nowMillis: () -> Long = System::currentTimeMillis
 
         /** Today in Asia/Tokyo, as read through the [nowMillis] seam. */
-        internal fun todayTokyo(): LocalDate =
-            Instant.ofEpochMilli(nowMillis()).atZone(ZoneId.of("Asia/Tokyo")).toLocalDate()
+        private fun nowTokyo() = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo).toLocalDateTime()
+        internal fun todayTokyo(): LocalDate = nowTokyo().toLocalDate()
     }
 
     private fun nowMinutesFloat(): Float {
@@ -739,12 +743,11 @@ class MainActivity : Activity() {
      * v0.1.38: the same row also names the palette group (via
      * [skyGroupForCode], shared with the widget) and the cast shade.
      */
-    private fun skyWeather(today: DayForecast?): SkyWeather {
+    private fun skyWeather(today: DayForecast?, forecastHour: Int = nowHourTokyo()): SkyWeather {
         if (today == null || today.hours.isEmpty()) {
             return SkyWeather(0f, 0f, 0, snow = false, fog = false)
         }
-        val nowH = (nowMinutesFloat() / 60).toInt()
-        val e = today.hour(nowH) ?: today.hours.minByOrNull { kotlin.math.abs(it.hour - nowH) }
+        val e = today.hour(forecastHour) ?: today.hours.minByOrNull { kotlin.math.abs(it.hour - forecastHour) }
             ?: return SkyWeather(0f, 0f, 0, snow = false, fog = false)
         var cloud = 0.4f
         var dark = 0.15f
@@ -792,7 +795,12 @@ class MainActivity : Activity() {
         val now = nowMinutesFloat()
         val dayness = daynessAt(now, sunriseMin, sunsetMin)
         val warm = warmAt(now, sunriseMin, sunsetMin)
-        val w = skyWeather(today)
+        // Keep the ambient light tied to the clock, and the precipitation tied to the selected outing.
+        val selected = if (currentTab != 2) forecast?.let { dates(it).selected } else null
+        val departure = selected?.atTime(prefs.outingHours().start, 0)
+        val observedAt = nowTokyo()
+        val weatherTime = if (departure != null && departure > observedAt) departure else observedAt
+        val w = skyWeather(forecast?.day(weatherTime.toLocalDate().toString()), weatherTime.hour)
         val sd = sceneDarkAt(now, sunriseMin, sunsetMin)
         val (top, mid, bot) = skyStops(dayness, warm, w.group, w.shade, sd)
         val glow = skyGlow(w.shade, sd)
@@ -878,6 +886,7 @@ class MainActivity : Activity() {
     private var resumed = false
     private var lastCalendarDate: LocalDate? = null
     private var lastOutingDate: LocalDate? = null
+    private var lastForecastHour: Int? = null
     private var lastNight = false
     private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val checkTime = Runnable { checkForecastTime() }
@@ -945,6 +954,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) selectWidgetOuting(intent)
         rootLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content = FrameLayout(this)
         rootLayout.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1030,6 +1040,29 @@ class MainActivity : Activity() {
         loadWeather()
     }
 
+    private fun selectWidgetOuting(intent: Intent): Boolean {
+        val displayed = intent.getStringExtra(EXTRA_OUTING_DATE) ?: return false
+        val now = nowTokyo()
+        val hours = prefs.outingHours()
+        val active = hours.activeDate(now.toLocalDate(), now.toLocalTime())
+        if (displayed != active.toString()) return false
+        // Store the explicit choice in the same selection period as a tap on the day switch.
+        forecastSelection.preferredDate(now.toLocalDate(), now.toLocalTime(), hours)
+        forecastSelection.choose(active)
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (selectWidgetOuting(intent)) {
+            showCachedForecast(city())
+            showScreen(0)
+        } else if (intent.action == ACTION_REFRESH_WIDGET) {
+            showScreen(0)
+            loadWeather()
+        }
+    }
+
     /**
      * Rotation / dark-mode flips no longer recreate this activity
      * (android:configChanges in the manifest, BUG_REVIEW #6): the
@@ -1073,6 +1106,8 @@ class MainActivity : Activity() {
         val night = local.hour >= Rules.NIGHT_SWITCH_HOUR
         val calendarChanged = lastCalendarDate != null && lastCalendarDate != calendarDate
         val boundary = lastCalendarDate != null && (activeDate != lastOutingDate || night != lastNight)
+        val hourChanged = lastForecastHour != null && lastForecastHour != local.hour
+        lastForecastHour = local.hour
         lastCalendarDate = calendarDate
         lastOutingDate = activeDate
         lastNight = night
@@ -1082,10 +1117,14 @@ class MainActivity : Activity() {
         applyBackground()
         if ((calendarChanged || expired || refreshDue) && !loadInFlight) {
             loadWeather()
-        } else if (calendarChanged || boundary || bakedSceneDark?.let { it != isDark } == true) {
+        } else if (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true) {
             if (boundary) showCachedForecast(city())
             if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
+            val scrollY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
             showScreen(currentTab)
+            if (scrollY > 0 && !boundary && !calendarChanged) {
+                content.findViewWithTag<ScrollView>("home-scroll")?.let { it.post { it.scrollTo(0, scrollY) } }
+            }
         }
         clockHandler.removeCallbacks(checkTime)
         val nextHour = local.withMinute(0).withSecond(0).withNano(0).plusHours(1)
@@ -1703,6 +1742,11 @@ class MainActivity : Activity() {
         })
         c.addView(TextView(this).apply {
             text = answer
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                textLocale = java.util.Locale.JAPANESE
+                lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            }
             textSize = answerSizeSp; setTextColor(ink)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -1836,71 +1880,16 @@ class MainActivity : Activity() {
         return row
     }
 
-    /**
-     * Splits a Rules conclusion into its sentences, keeping the
-     * terminal 。 on each: the editorial layout sets every sentence
-     * as its own block of display type.
-     */
-    private fun conclusionSentences(text: String): List<String> =
-        text.split("。").map { it.trim() }.filter { it.isNotEmpty() }.map { "$it。" }
+    private data class ConclusionFit(val sizeSp: Float, val text: String)
 
-    /** A fitted conclusion: one shared text size, and the lines to
-     * set (normally the sentences themselves, one per line). */
-    private data class ConclusionFit(val sizeSp: Float, val lines: List<String>)
-
-    /**
-     * Fits the editorial conclusion to two lines — one sentence per
-     * line — by *measuring* the sentences in the bold face the
-     * TextViews render with (v0.1.17). The v0.1.13–16 sizing guessed
-     * the size from the longest sentence's character count, and on
-     * the real device the guess wrapped mid-word (「昨日とほぼ同じ
-     * 体／感。」 at 42sp in the user's v0.1.16 screenshot), so the
-     * conclusion sprawled over four lines. Now each sentence's
-     * fitting size is measured (Paint.measureText at a reference
-     * size; text width scales linearly with size) against the real
-     * available width — the screen minus the column's side padding,
-     * with a 2% safety margin for face differences — and the whole
-     * conclusion takes the smallest of them, so both sentences share
-     * one size and each fits on its own line.
-     *
-     * The size is capped at 46sp (the old top step) and floored at
-     * 24sp. A sentence that cannot fit even at the floor is broken
-     * once at a phrase boundary ([breakSentence]) — but only while
-     * the conclusion stays within three lines; if *every* sentence
-     * would need a break (the two longest patterns together on a
-     * narrow screen), the two-line form wins and the size follows
-     * the measured fit below the floor instead of breaking both.
-     * The longest patterns Rules can emit are both 15.0em wide
-     * (「昨日とは別世界なくらい暖かい。」/「トレーナー＋ライト
-     * アウターで。」, measured in Noto Sans CJK Bold): they fit the
-     * floor at 24.7sp on a 411dp-wide screen and take the
-     * below-floor fit (21.3sp, still two lines) at 360dp wide.
-     * The full table is in docs/FIX_v0.1.17.md.
-     */
-    private fun fitConclusion(sentences: List<String>): ConclusionFit {
-        if (sentences.isEmpty()) return ConclusionFit(46f, sentences)
-        val dm = resources.displayMetrics
-        val availPx = (dm.widthPixels - dp(40)) * 0.98f
-        if (availPx <= 0f) return ConclusionFit(46f, sentences)
-        val paint = Paint().apply { typeface = Typeface.DEFAULT_BOLD }
-        paint.textSize = 100f * dm.scaledDensity
-        fun fitSp(s: String): Float {
-            val w = paint.measureText(s)
-            return if (w > 0f) 100f * availPx / w else 46f
-        }
-        val fits = sentences.map { fitSp(it) }
-        val unified = minOf(46f, fits.min())
-        if (unified >= 24f) return ConclusionFit(unified, sentences)
-        val tooLong = sentences.indices.filter { fits[it] < 24f }
-        // Breaking every too-long sentence adds one line each; keep
-        // the floor only while the conclusion stays within 3 lines.
-        if (sentences.size + tooLong.size <= 3) {
-            val lines = sentences.mapIndexed { i, s ->
-                if (i in tooLong) breakSentence(paint, s) else s
-            }
-            return ConclusionFit(24f, lines)
-        }
-        return ConclusionFit(unified, sentences)
+    /** Fit the clothing headline at normal scale. At large type, let Android wrap Japanese phrases. */
+    private fun fitConclusion(headline: String): ConclusionFit {
+        val available = (resources.displayMetrics.widthPixels - dp(40)) * 0.98f
+        val paint = boldPaint(100f)
+        val width = paint.measureText(headline)
+        val fit = if (available > 0 && width > 0) 100f * available / width else 46f
+        val text = if (fit < 24f && fontScale() < 1.5f) breakSentence(paint, headline) else headline
+        return ConclusionFit(fit.coerceIn(24f, 46f), text)
     }
 
     /**
@@ -2009,7 +1998,7 @@ class MainActivity : Activity() {
         var h = 32f + maxOf(21f, 13f * fontScale() * 1.45f) + headerExtraDp
         // Rendered lines, not list entries: a broken sentence
         // carries its "\n" inside one entry (v0.1.44 fix above).
-        val renderedLines = fit.lines.sumOf { line -> 1 + line.count { it == '\n' } }
+        val renderedLines = 1 + fit.text.count { it == '\n' }
         h += 10f + renderedLines * (fit.sizeSp * 1.22f).toInt()
         if (hasGapNote) h += 34f
         if (pressureLineCount > 0) h += 8f +
@@ -2191,10 +2180,8 @@ class MainActivity : Activity() {
         ).coerceIn(1, 2)
     }
 
-    private fun dates(f: Forecast): ForecastDates {
-        val now = Instant.ofEpochMilli(nowMillis()).atZone(ZoneId.of("Asia/Tokyo"))
-        return forecastSelection.resolve(f, now.toLocalDate(), now.toLocalTime(), prefs.outingHours())
-    }
+    private fun dates(f: Forecast, now: LocalDateTime = nowTokyo()): ForecastDates =
+        forecastSelection.resolve(f, now.toLocalDate(), now.toLocalTime(), prefs.outingHours())
 
     private fun dayWord(date: LocalDate): String = when (date) {
         todayTokyo() -> "今日"
@@ -2217,16 +2204,32 @@ class MainActivity : Activity() {
         }
         bar.addView(cityButton)
         val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val today = todayTokyo()
+        val afterMidnight = days.active < today
+        val largeType = fontScale() >= 1.5f
+        val hours = prefs.outingHours()
         for (date in listOf(days.active, days.next)) {
             val chosen = date == days.selected
-            val word = dayWord(date)
+            val word = when {
+                !afterMidnight -> dayWord(date)
+                date == days.active -> "帰宅まで"
+                else -> "次の外出"
+            }
+            val dateLabel = if (afterMidnight) {
+                val time = if (date == days.active) "${hours.end}時帰宅" else "${hours.start}時出発"
+                "今日 ${today.monthValue}/${today.dayOfMonth}${if (largeType) "\n" else " "}$time"
+            } else "$word ${Rules.dateLabel(date.toString())}"
             val button = TextView(this).apply {
-                text = if (chosen) "$word ${Rules.dateLabel(date.toString())}" else word
+                text = when {
+                    chosen -> dateLabel
+                    afterMidnight && date == days.next && largeType -> "次の\n外出"
+                    else -> word
+                }
                 textSize = 14f; setTextColor(if (chosen) onAccent(accent) else sub)
                 gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48)
                 setPadding(dp(6), 0, dp(6), 0)
                 background = if (chosen) solidBgStates(accent, 24) else ghostBg(24)
-                contentDescription = "${word}の天気を見る"
+                contentDescription = if (afterMidnight) "${dateLabel.replace('\n', ' ')}の天気を見る" else "${word}の天気を見る"
                 tag = "forecast-day/$date"
                 isSelected = chosen; isFocusable = true
                 isEnabled = date == days.active || days.nextAvailable
@@ -2255,18 +2258,21 @@ class MainActivity : Activity() {
     }
 
     private fun showHome(f: Forecast) {
-        val calendarDate = todayTokyo()
+        val now = nowTokyo()
+        val calendarDate = now.toLocalDate()
         val hours = prefs.outingHours()
-        val days = dates(f)
-        val active = days.active
-        val tomorrowDate = days.next
-        val tomorrow = f.day(tomorrowDate.toString())
+        val days = dates(f, now)
         val date = days.selected
         val tomorrowMode = date == calendarDate.plusDays(1)
         val nightNoTomorrow = days.missingAutomaticNext
         val dispWord = dayWord(date)
         val comparison = backupYesterday?.takeIf { f.day(it.date) == null }?.let { Forecast(f.days + it) } ?: f
-        val advice = outingAdvice(comparison, date, hours, feelOffset(), if (tomorrowMode) "今日" else "昨日")
+        val base = when {
+            tomorrowMode -> "今日"
+            date < calendarDate -> "一昨日"
+            else -> "昨日"
+        }
+        val advice = outingAdvice(comparison, date, hours, feelOffset(), base, now)
         val disp = f.displayDay(date, hours)
             ?: run { showError("外出の予報がありません", network = false); return }
         val clothing = advice.clothing
@@ -2276,26 +2282,15 @@ class MainActivity : Activity() {
         val gapNoteText = advice.layerNote
         val pressureLineText = pressureAdviceText(pres)
         val pressureLineCount = pressureAdviceLines(pressureLineText)
-        // Editorial layout (v0.1.13, the B5 pattern; glass cards
-        // restored under the answers in v0.1.37, a 2x2 grid since
-        // v0.1.43). The sky
-        // itself is the surface — the conclusion is set in display
-        // type directly on it, the four answers are frosted-glass
-        // cards at the bottom, and the rest are small
-        // lines.
-        // The root is fixed-height; since v0.1.18 two weighted
-        // spacers — one above the person, one below — split whatever
-        // room the fixed parts leave, so everything fits one screen
-        // without scrolling (the v0.1.12 "明日" line was clipped by
-        // the tab bar) and the person floats mid-gap instead of
-        // hugging the conclusion. Full answer sentences are on Detail.
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), 0)
+            addView(forecastHeader(days))
+        }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // v0.1.15: top 24 -> 20, bottom 16 -> 12 — part of the
-            // room that lets 今日の人 grow (docs/FIX_v0.1.15.md).
-            setPadding(dp(20), dp(20), dp(20), dp(12))
+            setPadding(0, 0, 0, dp(12))
         }
-        col.addView(forecastHeader(days))
 
         // Element groups are staged in, in importance order, when
         // fresh data has just arrived (stageIn below).
@@ -2305,25 +2300,31 @@ class MainActivity : Activity() {
         val conclusionGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val conclusionText = advice.conclusion
-        val sentences = conclusionSentences(conclusionText)
-        // v0.1.17: the size is fitted by measurement so the two
-        // sentences land on two lines (fitConclusion); a fitted line
-        // can carry one manual break, making three lines at most.
-        val fit = fitConclusion(sentences)
-        fit.lines.forEachIndexed { i, line ->
+        val subject = when {
+            date < calendarDate -> "今は"
+            tomorrowMode -> "明日は"
+            advice.remainingTrip && now.hour >= Rules.NIGHT_SWITCH_HOUR -> "今夜は"
+            else -> "今日は"
+        }
+        val headline = subject + (clothing?.lead ?: "服装を判断する予報が不足しています。")
+        val fit = fitConclusion(headline)
+        conclusionGroup.addView(TextView(this).apply {
+            text = fit.text
+            textSize = fit.sizeSp
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(10), 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            if (fontScale() <= 1f) lineHeight = dp((fit.sizeSp * 1.22f).toInt())
+            skyHalo(this)
+        })
+        advice.comparisonPhrase?.let { phrase ->
             conclusionGroup.addView(TextView(this).apply {
-                text = line
-                // v0.1.37: the conclusion is ink now — the mock sets
-                // it in the same deep navy as everything else on the
-                // sky (it was the day's accent). The halo stays: the
-                // re-scan measures ink on the halo at 8.64+ (light) /
-                // 14.25+ (dark) against the 3:1 large-text gate.
-                textSize = fit.sizeSp; setTextColor(ink)
-                setTypeface(null, Typeface.BOLD)
-                if (i == 0) setPadding(0, dp(10), 0, 0)
-                if (fontScale() <= 1f) lineHeight = dp((fit.sizeSp * 1.22f).toInt())
-                skyHalo(this)
+                text = phrase
+                textSize = 16f
+                setTextColor(sub)
+                skyHaloSmall(this)
             })
         }
         gapNoteText?.let { note ->
@@ -2404,21 +2405,17 @@ class MainActivity : Activity() {
         // person's sizing subtracts (chipAnswerLines). The chips
         // below read the same strings.
         val clothingChip = (clothing?.title ?: "服装は未判定").replace(" ＋ ", "＋").replace(" ／ ", "／")
-        val umbChip = umb?.title ?: "雨の予報が不足"
+        val umbChip = when (umb?.level) {
+            Rules.UmbrellaLevel.NEED -> "必要"
+            Rules.UmbrellaLevel.FOLDING -> "折りたたみを"
+            Rules.UmbrellaLevel.NONE -> "不要"
+            null -> "予報が不足"
+        }
         val rainTiming = umb?.takeIf { it.level != Rules.UmbrellaLevel.NONE }?.note.orEmpty()
         val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
             .replace(" ＋ ", "＋")
-        // How many small lines the displayed day has — counted under
-        // the same conditions the lines block below adds them. The
-        // evening/tonight slot is always exactly one line; the 明日
-        // line exists only in today mode (in night mode tomorrow *is*
-        // the screen), and the no-tomorrow-data note only on the
-        // night fallback.
-        // v0.1.43: pressure no longer takes a small line — it is
-        // the fourth answer card now — so it leaves this count.
         val smallLineCount = (if (backupMode) 1 else 0) + (if (staleCache) 1 else 0) +
-            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) + 1 +
-            (if (!tomorrowMode && tomorrow != null) 1 else 0)
+            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) + 1
         // The person's full variation (v0.1.19): the layered spec
         // also reads the day's snow codes and the 9–18時 feel /
         // humidity averages (the knit cap, the neck towel, the
@@ -2434,18 +2431,19 @@ class MainActivity : Activity() {
         val noteSize = fitNoteTextSize(rainTiming)
         val noteLines = cardNoteLines(rainTiming, noteSize)
         val cardH = answerCardHeightDp(cardAnswerLines, noteLines, answerSize, noteSize)
+        val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
         val personH = PersonFigure.heightDp(
             homeColumnHeightDp(),
             homeFixedHeightDp(
                 fit, gapNoteText != null,
                 cardAnswerLines,
                 smallLineCount,
-                headerExtraDp = 30f,
+                headerExtraDp = 30f + (if (advice.comparisonPhrase != null) 24f * fontScale() else 0f),
                 cardNoteLines = noteLines,
                 pressureLineCount = pressureLineCount,
                 cardAnswerSizeSp = answerSize,
                 cardNoteSizeSp = noteSize
-            ),
+            ) + (if (showParasol) 20f * fontScale() else 0f),
             PersonFigure.padTopRatio(personSpec)
         ).coerceAtLeast(108)
         // ---- the open sky, above the person ----
@@ -2466,7 +2464,7 @@ class MainActivity : Activity() {
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             if (personSpec.wearsRaincoat) append("、レインコートを着ている")
             when (personSpec.held) {
-                PersonHeld.OPEN -> append("、傘を持っている")
+                PersonHeld.OPEN -> append("、雨傘を持っている")
                 PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
                 PersonHeld.PARASOL -> append("、日傘をさしている")
                 PersonHeld.UCHIWA -> append("、うちわを持っている")
@@ -2498,6 +2496,16 @@ class MainActivity : Activity() {
             )
         )
         intro.add(personRow)
+        if (showParasol) {
+            col.addView(TextView(this).apply {
+                text = "日差し対策の日傘"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(sub)
+                skyHaloSmall(this)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+        }
 
         // ---- the open sky, below the person ----
         col.addView(
@@ -2527,7 +2535,8 @@ class MainActivity : Activity() {
             cardLp()
         )
         row1.addView(
-            answerChip(umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART, "傘", umbChip, rainTiming, answerSizeSp = answerSize, noteSizeSp = noteSize),
+            answerChip(umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
+                if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘", umbChip, rainTiming, answerSizeSp = answerSize, noteSizeSp = noteSize),
             cardLp().apply { leftMargin = dp(8) }
         )
         grid.addView(row1)
@@ -2611,31 +2620,17 @@ class MainActivity : Activity() {
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
-        addLine(smallLine(IconKind.MOON, "帰り", advice.returnLine, ink))
-        if (tomorrowMode && nowHourTokyo() >= Rules.NIGHT_SWITCH_HOUR) {
-            val tonight = outingAdvice(f, calendarDate, hours, feelOffset())
-            if (nowHourTokyo() <= hours.end) {
-                val nightText = if (tonight.returnLine.startsWith("帰り：")) {
-                    "今夜：" + tonight.returnLine.substringAfter("帰り：")
-                } else tonight.returnLine
-                addLine(smallLine(IconKind.MOON, "今夜", nightText, sub))
-            }
-        } else {
-            if (tomorrow != null && date == calendarDate) {
-                val next = outingAdvice(f, tomorrowDate, hours, feelOffset(), "今日")
-                addLine(smallLine(IconKind.SUN, "明日", "明日：" + (next.umbrella?.title ?: "雨の予報が不足"), sub))
-            }
-        }
+        val returnText = if (tomorrowMode) "明日の${advice.returnLine}" else advice.returnLine
+        addLine(smallLine(IconKind.MOON, "帰り", returnText, ink))
         col.addView(lines)
         intro.add(lines)
 
+        page.addView(scrollOf(col).apply {
+            isFillViewport = true
+            tag = "home-scroll"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         content.removeAllViews()
-        content.addView(
-            scrollOf(col).apply { isFillViewport = true },
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
+        content.addView(page)
         if (introAnimate) {
             introAnimate = false
             stageIn(intro)
@@ -2798,7 +2793,7 @@ class MainActivity : Activity() {
             else -> -1
         }
         val cur = today.hour(nowHour)
-        val advice = outingAdvice(f, days.selected, outing, feelOffset())
+        val advice = outingAdvice(f, days.selected, outing, feelOffset(), now = nowTokyo())
         val outingAverage = advice.hours.map { it.apparent }.filter { it.isFinite() }.average()
         val pres = Rules.pressure(today, sensitivity())
         val sortedHours = today.hours.sortedBy { it.hour }
@@ -3340,7 +3335,7 @@ class MainActivity : Activity() {
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
         col.addView(sectionCard(primaryButton("髪型と服を選ぶ") {
             val current = forecast
-            val weather = current?.let { outingAdvice(it, dates(it).selected, prefs.outingHours(), feelOffset()).personSpec() }
+            val weather = current?.let { outingAdvice(it, dates(it).selected, prefs.outingHours(), feelOffset(), now = nowTokyo()).personSpec() }
             showDressUp(this, weather ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         }))
 

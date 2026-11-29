@@ -102,6 +102,7 @@ class MainActivityScreenshotTest {
             "home should host the PersonView figure",
             ScreenshotSupport.hasInstance(decor, PersonView::class.java)
         )
+        assertNotNull(ScreenshotSupport.findByText(decor, "日差し対策の日傘"))
         capture(activity, "home.png")
     }
 
@@ -116,24 +117,17 @@ class MainActivityScreenshotTest {
         assertNotNull("home tab not found", home)
         home!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        // The dated tomorrow label is up (the today-mode 明日 small
-        // line starts with 「明日：」, the label with 「明日 」).
         val label = ScreenshotSupport.textViews(decor).firstOrNull {
             it.text?.toString()?.startsWith("明日 ") == true
         }
         assertNotNull("night home should carry the dated tomorrow label", label)
-        // The one-tap way back to today is offered, and tonight's
-        // own line survives next to tomorrow's display.
         assertNotNull(
             "night home should offer the back-to-today toggle",
             ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")
         )
-        assertNotNull(
-            "night home should keep tonight's line",
-            ScreenshotSupport.textViews(decor).firstOrNull {
-                it.text?.toString()?.startsWith("今夜") == true
-            }
-        )
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日は") })
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日の帰り：") })
+        org.junit.Assert.assertFalse(ScreenshotSupport.textViews(decor).any { it.text.startsWith("今夜") })
         captureWith(activity, "home_night.png", night = true)
         // The toggle pins today for this display session: the label
         // and the toggle both go away, the 帰り line returns.

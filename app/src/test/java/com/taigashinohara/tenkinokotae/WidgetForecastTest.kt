@@ -50,6 +50,52 @@ class WidgetForecastTest {
         assertEquals(next, WidgetSnapshot.load(app, at(next, "02:00"))!!.outingDate)
     }
 
+    @Test fun overnightWidgetDropsEarlierRainButKeepsTheDepartureDate() {
+        prefs.edit().putInt("outingStart", 18).putInt("outingEnd", 2).apply()
+        val fetchedAt = at(date, "17:00")
+        val body = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = body.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        val wet = (0 until times.length()).single { times.getString(it) == "${date}T23:00" }
+        hourly.getJSONArray("precipitation").put(wet, 2.0)
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body.toString(), fetchedAt, fetchedAt)
+
+        val planned = WidgetSnapshot.load(app, fetchedAt)!!
+        assertEquals("18〜翌2時", planned.rainWindow)
+        assertEquals("必要", planned.umbrella)
+        val evening = WidgetSnapshot.load(app, at(date, "20:30"))!!
+        assertEquals("今〜翌2時", evening.rainWindow)
+        assertEquals(PersonHeld.OPEN, evening.figure?.held)
+        val afterRain = WidgetSnapshot.load(app, at(date.plusDays(1), "01:30"))!!
+        assertEquals(date, afterRain.outingDate)
+        assertEquals("今〜2時", afterRain.rainWindow)
+        assertEquals("不要", afterRain.umbrella)
+        assertFalse(afterRain.figure?.held in listOf(PersonHeld.OPEN, PersonHeld.FOLDED, PersonHeld.PARASOL))
+    }
+
+    @Test fun tappingWidgetCarriesItsVisibleDateAndClearsItWhenNoForecastIsShown() {
+        val now = at(date, "20:00")
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.sunnyCacheJson(), now, now)
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        val application: android.app.Application = org.robolectric.RuntimeEnvironment.getApplication()
+        fun tap(): android.content.Intent {
+            TenkiWidgetProvider.requestUpdate(app, now)
+            val root = host.getViewFor(id).findViewById<android.view.View>(R.id.widget_root)
+            assertTrue(root.performClick())
+            return requireNotNull(org.robolectric.Shadows.shadowOf(application).nextStartedActivity)
+        }
+        val dated = tap()
+        assertEquals(date.toString(), dated.getStringExtra(MainActivity.EXTRA_OUTING_DATE))
+        assertTrue(dated.flags and android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
+        prefs.edit().putString("city", "札幌").apply()
+        assertNull(WidgetSnapshot.load(app, now))
+        val empty = tap()
+        assertEquals(MainActivity.ACTION_REFRESH_WIDGET, empty.action)
+        assertFalse(empty.hasExtra(MainActivity.EXTRA_OUTING_DATE))
+    }
+
     @Test fun legacyUndatedWidgetAnswersCannotBeShownEvenIfRecentlyRedrawn() {
         app.getSharedPreferences("tenki_widget", Context.MODE_PRIVATE).edit()
             .putString("headline", "傘はいらない").putLong("updatedAt", at(date, "09:00")).apply()
@@ -144,7 +190,8 @@ class WidgetForecastTest {
             val fetched = MainActivity.nowMillis()
             ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "傘がいる"))
+            val rainLabel = requireNotNull(ScreenshotSupport.findByText(activity.window.decorView, "帰宅までの雨傘"))
+            assertNotNull(ScreenshotSupport.findByText(rainLabel.parent as android.view.View, "必要"))
             assertEquals(initial, generation.getInt(activity))
         } finally {
             controller.pause().stop().destroy()
@@ -167,9 +214,8 @@ class WidgetForecastTest {
     }
 
     @Test fun smallestWidgetShowsTheEndOfAllThreeAnswerLines() {
-        val now = System.currentTimeMillis()
-        val localDate = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
-        val body = ScreenshotSupport.onDate(ScreenshotSupport.longestCacheJson(), localDate)
+        val now = ScreenshotSupport.fixedNowMillis()
+        val body = ScreenshotSupport.longestCacheJson()
         ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body, now, now)
         val manager = android.appwidget.AppWidgetManager.getInstance(app)
         val host = org.robolectric.Shadows.shadowOf(manager)
@@ -178,13 +224,15 @@ class WidgetForecastTest {
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 110)
         })
-        TenkiWidgetProvider.requestUpdate(app)
+        TenkiWidgetProvider.requestUpdate(app, now)
         val view = host.getViewFor(id)
         fun px(dp: Int) = (dp * app.resources.displayMetrics.density).toInt()
         fun exactdp(dp: Int) = android.view.View.MeasureSpec.makeMeasureSpec(px(dp), android.view.View.MeasureSpec.EXACTLY)
         view.measure(exactdp(180), exactdp(110))
         view.layout(0, 0, px(180), px(110))
         val answers = view.findViewById<android.widget.TextView>(R.id.widget_answers)
+        assertTrue(answers.text.contains("雨傘 今〜22時 不要"))
+        assertTrue(answers.text.contains("日焼け止め＋帽子か日傘"))
         assertEquals(3, answers.layout.lineCount)
         val bounds = android.graphics.Rect()
         assertTrue(answers.getLocalVisibleRect(bounds))
@@ -195,9 +243,22 @@ class WidgetForecastTest {
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 237)
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 195)
         })
-        TenkiWidgetProvider.requestUpdate(app)
+        TenkiWidgetProvider.requestUpdate(app, now)
         val figure = host.getViewFor(id).findViewById<android.widget.ImageView>(R.id.widget_person)
         assertEquals(android.view.View.VISIBLE, figure.visibility)
         assertNotNull(figure.drawable)
+        assertTrue(figure.contentDescription.contains("日傘"))
+        val caption = host.getViewFor(id).findViewById<android.widget.TextView>(R.id.widget_parasol_caption)
+        assertEquals(android.view.View.VISIBLE, caption.visibility)
+        assertEquals("日傘", caption.text.toString())
+
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
+        })
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val standard = host.getViewFor(id).findViewById<android.widget.TextView>(R.id.widget_answers)
+        assertTrue(standard.text.contains("雨傘 今〜22時：不要"))
+        assertTrue(standard.text.contains("日焼け止め：必須＋帽子か日傘も"))
     }
 }
