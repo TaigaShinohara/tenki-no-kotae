@@ -83,18 +83,17 @@ object Rules {
      * 日は null（判定は発動しない）。
      */
     fun daytimeFeelAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 }
+        val hs = day.hours.filter { it.hour in 9..18 && it.apparent.isFinite() }
         if (hs.isEmpty()) return null
         return hs.map { it.apparent }.average()
     }
 
     /**
      * 日中（9〜18時）に実在する時間の平均湿度（v0.1.19、マスク判定の
-     * 入力）。窓の時間が1件も無い日は null。湿度を持たないデータ源は
-     * 既定値50で埋まるため、その場合は40%未満にならず発動しない。
+     * 入力）。窓に有効な湿度がない日は null。
      */
     fun daytimeHumidityAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 }
+        val hs = day.hours.filter { it.hour in 9..18 && it.humidity in 0..100 }
         if (hs.isEmpty()) return null
         return hs.map { it.humidity }.average()
     }
@@ -235,7 +234,7 @@ object Rules {
         val minPressure: Double,
         /** 6時間幅のペアが実在し、低下量を実際に測れたか。false の時 maxDrop6h は「未測定」であって 0.0 の実測ではない。 */
         val dropMeasured: Boolean,
-        /** カードの答え（短い状態語）： 急降下／下がり気味／少し下がり気味／上がり気味／安定。 */
+        /** カードの状態語。低い気圧では低さと傾向を分けて示し、実測できない傾向は未測定とする。 */
         val state: String,
         /** 体調のひとこと（カードの補足）。[visible] の日だけ値を持ち、それ以外は空。 */
         val note: String

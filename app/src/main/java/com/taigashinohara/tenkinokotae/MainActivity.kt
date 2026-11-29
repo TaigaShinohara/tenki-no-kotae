@@ -3377,6 +3377,7 @@ class MainActivity : Activity() {
         col.addView(sectionCard(primaryButton("外出する時間　" + hours.label) {
             showOutingHoursPicker(this, hours) { selected ->
                 prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
+                TenkiWidgetProvider.requestUpdate(this)
                 showScreen(2)
             }
         }))
