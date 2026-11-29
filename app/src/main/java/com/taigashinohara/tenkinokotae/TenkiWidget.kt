@@ -211,6 +211,8 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
                 val scale = context.resources.configuration.fontScale
                 val compact = (width > 0 && width < 250 * scale) || (height > 0 && height < 154 * scale)
+                // A three-cell phone widget can fit the figure beside the short answers.
+                val showFigure = !compact || (width >= 215 * scale && height >= 140 * scale)
                 val density = context.resources.displayMetrics.density
                 val side = (8 * density).toInt()
                 val vertical = if (compact) (3 * density).toInt() else side
@@ -258,8 +260,8 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(data.updatedAt))
                 views.setTextViewText(R.id.widget_updated, "$time 取得")
                 views.setViewVisibility(R.id.widget_person,
-                    if (!compact && data.figure != null) View.VISIBLE else View.GONE)
-                if (!compact) data.figure?.let { views.setImageViewBitmap(R.id.widget_person, personBitmap(context, it)) }
+                    if (showFigure && data.figure != null) View.VISIBLE else View.GONE)
+                if (showFigure) data.figure?.let { views.setImageViewBitmap(R.id.widget_person, personBitmap(context, it)) }
             }
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

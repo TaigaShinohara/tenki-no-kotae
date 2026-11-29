@@ -85,6 +85,9 @@ private enum class Cut(val sleeve: Int, val seam: Float, val hem: Float, val fla
     RAIN(0xff243b78.toInt(), 98f, 638f, 3f)
 }
 
+private data class Fabric(val main: Int, val detail: Int, val outer: Int, val swatch: Rect)
+private data class Tailoring(val shoulder: Float, val hemWidth: Float, val hemY: Float, val sleeve: Float)
+
 private class Figure(
     private val canvas: Canvas,
     private val spec: PersonSpec,
@@ -126,7 +129,7 @@ private class Figure(
             }
         }
         val source = bitmap(if (spec.raincoat) R.drawable.outfit_raincoat else PersonFigure.art(spec.garment).resource)
-        if (spec.top != DressTop.AUTO) {
+        if (spec.top != DressTop.AUTO && !rain) {
             dressBody(source)
         } else if (winter) {
             winterBody(source)
@@ -206,7 +209,6 @@ private class Figure(
         val base = bitmap(if (summer) R.drawable.person_rank0 else R.drawable.person_rank1)
         // Keep the weather outfit's footwear below the hem of its original long coat.
         val shoeTop = when {
-            spec.raincoat -> 845f
             cut == Cut.DOWN -> 893f
             cut == Cut.WOOL -> 875f
             cut == Cut.OVERCOAT -> 910f
@@ -239,15 +241,286 @@ private class Figure(
         }, skin)
         hand(-122f, 648f, gripping = false)
         if (spec.held == PersonHeld.NONE) hand(122f, 648f, gripping = false)
-        // Each sleeve pose is cut from the same garment and ends at the held item's wrist.
-        val top = spec.top
-        val art = when {
-            umbrella -> top.open
-            spec.held != PersonHeld.NONE -> top.carry
-            else -> top.rest
+        val nativeCut = when (spec.top) {
+            DressTop.STRIPE -> Cut.TEE
+            DressTop.SAGE, DressTop.CABLE -> Cut.CARDIGAN
+            DressTop.QUILT -> Cut.JACKET
+            DressTop.AUTO -> error("Default clothes use the weather portrait")
         }
-        image(bitmap(art), -202f, 299f, 404f, 370f)
+        if (cut == nativeCut) {
+            val art = when {
+                umbrella -> spec.top.open
+                spec.held != PersonHeld.NONE -> spec.top.carry
+                else -> spec.top.rest
+            }
+            image(bitmap(art), -202f, 299f, 404f, 370f)
+        } else {
+            SeasonalGarment().draw()
+        }
         shiver()
+    }
+
+    /** Cut each season's garment in the chosen fabric, in the portrait's original wrist coordinates. */
+    private inner class SeasonalGarment {
+        private val fabric = when (spec.top) {
+            DressTop.STRIPE -> Fabric(0xfff4e4c9.toInt(), 0xff576484.toInt(), 0xff456979.toInt(), Rect(134, 81, 270, 270))
+            DressTop.SAGE -> Fabric(0xff9aab8d.toInt(), 0xff5e755e.toInt(), 0xff526d60.toInt(), Rect(136, 158, 179, 233))
+            DressTop.CABLE -> Fabric(0xffb65f3e.toInt(), 0xff814630.toInt(), 0xff674357.toInt(), Rect(118, 88, 285, 280))
+            DressTop.QUILT -> Fabric(0xff3b4c78.toInt(), 0xff8799b7.toInt(), 0xff6b7a98.toInt(), Rect(116, 65, 178, 192))
+            DressTop.AUTO -> error("A custom fabric is required")
+        }
+        // Shoulder / hem half-width, length and sleeve diameter vary independently:
+        // adding a winter lining broadens the shoulders as well as the hem.
+        private val shape = when (cut) {
+            Cut.TEE -> Tailoring(77f, 96f, 637f, 37f)
+            Cut.SHIRT -> Tailoring(74f, 92f, 641f, 30f)
+            Cut.CARDIGAN -> Tailoring(82f, 101f, 656f, 40f)
+            Cut.JACKET -> Tailoring(90f, 110f, 677f, 46f)
+            Cut.OVERCOAT -> Tailoring(88f, 132f, 754f, 50f)
+            Cut.WOOL -> Tailoring(98f, 143f, 815f, 56f)
+            Cut.DOWN -> Tailoring(114f, 143f, 716f, 76f)
+            Cut.RAIN -> error("Raincoats use the hooded weather portrait")
+        }
+        private val outerLayer = cut == Cut.JACKET || cut == Cut.OVERCOAT || cut == Cut.WOOL || cut == Cut.DOWN
+        private val sleeveColor = if (outerLayer) fabric.outer else fabric.main
+
+        private fun textile(left: Float, top: Float, w: Float, h: Float) {
+            if (spec.top == DressTop.QUILT) {
+                paint.style = Paint.Style.FILL
+                paint.color = fabric.main
+                canvas.drawRect(left, top, left + w, top + h, paint)
+                // Keep the stitched diamonds the same size on a shirt and on a coat lining.
+                val start = left - h
+                for (column in 0..((w + h * 2) / 53f).toInt() + 1) {
+                    val x = start + column * 53f
+                    for (direction in listOf(-1f, 1f)) {
+                        stroke(path { moveTo(x, top); lineTo(x + direction * h * 0.71f, top + h) }, 0xff586b91.toInt(), 4f)
+                    }
+                }
+            } else {
+                image(bitmap(spec.top.rest), left, top, w, h, fabric.swatch)
+            }
+        }
+
+        private fun sleeve(raised: Boolean) {
+            val wristX = if (raised) gx - 10f else 122f
+            val wristY = if (raised) gy + 9f else 627f
+            val elbowY = if (raised && umbrella) 505f else 541f
+            val arm = path {
+                moveTo(shape.shoulder - 9f, 373f)
+                cubicTo(103f, 395f, 109f, elbowY - 42f, 121f, elbowY - 7f)
+                quadTo(127f, elbowY + 13f, wristX, wristY)
+            }
+            val summer = cut == Cut.TEE
+            val width = if (summer) 26f else shape.sleeve
+            stroke(arm, ink, width + 9f)
+            stroke(arm, if (summer) skin else sleeveColor, width)
+            if (cut == Cut.DOWN) {
+                for ((x, y) in listOf(102f to 422f, 113f to 472f)) {
+                    stroke(path { moveTo(x - 26f, y); quadTo(x, y + 16f, x + 29f, y - 3f) }, fabric.detail, 5f)
+                }
+            }
+            if (summer) {
+                val short = path { moveTo(68f, 371f); quadTo(88f, 385f, 103f, 440f) }
+                stroke(short, ink, 49f)
+                stroke(short, fabric.main, 39f)
+            } else {
+                val angle = Math.toDegrees(kotlin.math.atan2((wristY - elbowY - 13f).toDouble(),
+                    (wristX - 127f).toDouble())).toFloat()
+                saved {
+                    canvas.translate(wristX, wristY)
+                    canvas.rotate(angle - 90f)
+                    if (outerLayer) {
+                        // A ribbed inner cuff emerges from the colder weather shell.
+                        val cuff = path { moveTo(-width * 0.36f, 0f); lineTo(width * 0.36f, 0f) }
+                        stroke(cuff, ink, 12f)
+                        stroke(cuff, fabric.main, 7f)
+                    }
+                    stroke(path { moveTo(-width * 0.42f, -11f); lineTo(width * 0.42f, -11f) }, ink, 4f)
+                }
+            }
+        }
+
+        private val half = shape.hemWidth
+        private val hem = shape.hemY
+
+        fun draw() {
+            saved { canvas.scale(-1f, 1f); sleeve(false) }
+            sleeve(spec.held != PersonHeld.NONE)
+            val body = silhouette()
+            bodyPanels(body)
+            if (cut == Cut.OVERCOAT || cut == Cut.WOOL || cut == Cut.DOWN) coatSleeves()
+            collarAndFastenings()
+        }
+
+        private fun silhouette(): Path = path {
+            moveTo(-28f, 331f)
+            quadTo(-shape.shoulder, 340f, -shape.shoulder - 12f, 383f)
+            if (cut == Cut.DOWN) {
+                for (y in listOf(389f, 463f, 537f, 611f)) {
+                    quadTo(-half - 18f, y + 32f, -half + 5f, y + 74f)
+                }
+                quadTo(-half, hem - 7f, -half + 14f, hem - 5f)
+                quadTo(0f, hem + 12f, half - 14f, hem - 5f)
+                quadTo(half, hem - 7f, half - 5f, 685f)
+                for (y in listOf(611f, 537f, 463f, 389f)) {
+                    quadTo(half + 18f, y + 32f, half - 5f, y)
+                }
+            } else {
+                cubicTo(-shape.shoulder - 6f, 464f, -half, hem - 45f, -half, hem - 8f)
+                quadTo(0f, hem + 12f, half, hem - 8f)
+                cubicTo(half, hem - 45f, shape.shoulder + 6f, 464f, shape.shoulder + 12f, 383f)
+            }
+            quadTo(shape.shoulder, 340f, 28f, 331f)
+            quadTo(0f, 355f, -28f, 331f)
+            close()
+        }
+
+        private fun bodyPanels(torso: Path) {
+            saved {
+                canvas.clipPath(torso)
+                if (outerLayer) {
+                    fill(torso, fabric.outer)
+                } else {
+                    textile(-half - 14f, 323f, half * 2 + 28f, hem - 306f)
+                }
+                val shadow = 0x28192052
+                fill(path {
+                    moveTo(-half, 361f); quadTo(-half + 32f, 516f, -half + 13f, hem - 8f)
+                    lineTo(-half + 3f, hem); lineTo(-half - 18f, hem); close()
+                }, shadow)
+                if (outerLayer) {
+                    for (side in listOf(-1f, 1f)) saved {
+                        canvas.scale(side, 1f)
+                        stroke(path {
+                            moveTo(63f, 366f); quadTo(81f, 359f, 90f, 372f)
+                        }, 0x55f3ece9, 6f)
+                    }
+                }
+                if (cut == Cut.DOWN) {
+                    for (y in listOf(389f, 463f, 537f, 611f, 685f)) {
+                        val seam = path { moveTo(-half, y); quadTo(0f, y + 28f, half, y) }
+                        stroke(seam, 0x55192052, 17f)
+                        stroke(seam, ink, 4f)
+                    }
+                }
+            }
+            stroke(torso, ink, 6f)
+        }
+
+        private fun coatSleeves() {
+            // A long or padded front overlaps both resting wrists. Bring the near
+            // part of each sleeve and its hand over the side of the coat, keeping
+            // the original grip location and the matching mitten in cold weather.
+            for (side in listOf(-1f, 1f)) saved {
+                canvas.scale(side, 1f)
+                val raised = side > 0f && spec.held != PersonHeld.NONE
+                canvas.clipPath(path {
+                    moveTo(93f, 391f); quadTo(83f, 515f, 97f, 684f)
+                    lineTo(232f, 684f); lineTo(232f, 363f); close()
+                })
+                sleeve(raised)
+                if (!raised) hand(122f, 648f, gripping = false)
+            }
+        }
+
+        private fun collarAndFastenings() {
+            val opening = when (cut) {
+                Cut.TEE -> 359f
+                Cut.SHIRT -> 384f
+                Cut.CARDIGAN -> 462f
+                Cut.JACKET -> 440f
+                Cut.OVERCOAT, Cut.WOOL -> 448f
+                else -> 355f
+            }
+            if (cut == Cut.TEE) {
+                stroke(path { moveTo(-34f, 337f); quadTo(0f, 378f, 34f, 337f) }, fabric.detail, 6f)
+                return
+            }
+            if (outerLayer) {
+                // The garment chosen in Settings is the inner layer. A light jacket
+                // stays unzipped; thicker shells reveal less of it near the throat.
+                val openBottom = when (cut) {
+                    Cut.JACKET -> hem - 9f
+                    Cut.DOWN -> 463f
+                    else -> opening
+                }
+                val inner = path {
+                    moveTo(-36f, 336f); quadTo(0f, 355f, 36f, 336f)
+                    if (cut == Cut.JACKET) {
+                        quadTo(22f, 480f, 35f, openBottom); quadTo(0f, openBottom + 7f, -35f, openBottom)
+                    } else {
+                        lineTo(0f, openBottom)
+                    }
+                    close()
+                }
+                saved {
+                    canvas.clipPath(inner)
+                    textile(-54f, 332f, 108f, if (cut == Cut.JACKET) 212f else 123f)
+                    if (cut == Cut.JACKET) textile(-54f, 544f, 108f, hem - 538f)
+                }
+                stroke(inner, ink, 5f)
+                for (side in listOf(-1f, 1f)) saved {
+                    canvas.scale(side, 1f)
+                    val lapel = if (cut == Cut.DOWN) path {
+                        moveTo(36f, 336f); lineTo(50f, 314f); quadTo(71f, 322f, 73f, 360f)
+                        lineTo(0f, openBottom); close()
+                    } else path {
+                        moveTo(36f, 336f); lineTo(68f, 352f); lineTo(51f, 378f)
+                        lineTo(61f, 383f); lineTo(if (cut == Cut.JACKET) 24f else 0f, opening); close()
+                    }
+                    fill(lapel, sleeveColor, 4f)
+                }
+                if (cut == Cut.DOWN) {
+                    // The inner hem stays visible below the down shell when a scarf hides its collar.
+                    saved {
+                        val rib = path {
+                            moveTo(-94f, hem - 5f); quadTo(0f, hem + 7f, 94f, hem - 5f)
+                            lineTo(90f, hem + 12f); quadTo(0f, hem + 24f, -90f, hem + 12f); close()
+                        }
+                        canvas.clipPath(rib)
+                        textile(-96f, hem - 5f, 192f, 26f)
+                    }
+                    stroke(path { moveTo(-90f, hem + 12f); quadTo(0f, hem + 24f, 90f, hem + 12f) }, ink, 3f)
+                    stroke(path { moveTo(0f, openBottom); lineTo(0f, hem - 4f) }, ink, 7f)
+                    stroke(path { moveTo(6f, openBottom + 5f); lineTo(6f, hem - 8f) }, 0xffc0bcb8.toInt(), 3f)
+                }
+            } else {
+                fill(path {
+                    moveTo(-29f, 334f); quadTo(0f, 355f, 29f, 334f); lineTo(0f, opening); close()
+                }, 0xfff2e8d4.toInt(), 4f)
+                if (cut == Cut.SHIRT) for (side in listOf(-1f, 1f)) saved {
+                    canvas.scale(side, 1f)
+                    fill(path {
+                        moveTo(28f, 334f); lineTo(40f, 352f); lineTo(34f, 379f)
+                        lineTo(0f, opening); close()
+                    }, fabric.main, 4f)
+                }
+            }
+            if (cut != Cut.JACKET && cut != Cut.DOWN) {
+                stroke(path { moveTo(0f, opening); lineTo(0f, hem - 3f) }, ink, 4f)
+                val doubleBreasted = cut == Cut.WOOL
+                var y = opening + 27f
+                while (y < hem - 32f) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = ink
+                    canvas.drawCircle(if (doubleBreasted) 29f else 10f, y, 6f, paint)
+                    if (doubleBreasted) canvas.drawCircle(-29f, y, 6f, paint)
+                    y += 52f
+                }
+            }
+            if (cut == Cut.OVERCOAT) {
+                val belt = path { moveTo(-100f, 506f); quadTo(0f, 526f, 100f, 506f) }
+                stroke(belt, ink, 17f)
+                stroke(belt, fabric.main, 9f)
+            }
+            if (cut != Cut.SHIRT) for (side in listOf(-1f, 1f)) saved {
+                canvas.scale(side, 1f)
+                stroke(path {
+                    moveTo(half * 0.50f, hem - 70f); lineTo(half * 0.79f, hem - 88f)
+                }, ink, 6f)
+            }
+        }
     }
 
     private fun winterBody(source: Bitmap) {

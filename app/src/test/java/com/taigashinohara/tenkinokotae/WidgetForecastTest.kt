@@ -141,7 +141,7 @@ class WidgetForecastTest {
             ScreenshotSupport.awaitSettled(activity)
             val generation = MainActivity::class.java.getDeclaredField("loadGeneration").apply { isAccessible = true }
             val initial = generation.getInt(activity)
-            val fetched = System.currentTimeMillis()
+            val fetched = MainActivity.nowMillis()
             ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "傘がいる"))
@@ -190,5 +190,14 @@ class WidgetForecastTest {
         assertTrue(answers.getLocalVisibleRect(bounds))
         assertTrue("last answer is clipped: $bounds (text height = ${answers.layout.height}, visible = ${answers.height})", bounds.bottom >= answers.compoundPaddingTop + answers.layout.getLineBottom(2))
         assertEquals(android.view.View.GONE, view.findViewById<android.view.View>(R.id.widget_person).visibility)
+
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 237)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 195)
+        })
+        TenkiWidgetProvider.requestUpdate(app)
+        val figure = host.getViewFor(id).findViewById<android.widget.ImageView>(R.id.widget_person)
+        assertEquals(android.view.View.VISIBLE, figure.visibility)
+        assertNotNull(figure.drawable)
     }
 }

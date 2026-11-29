@@ -44,7 +44,7 @@ class DressUpTest {
         assertEquals(PersonNeck.MUFFLER, custom.neck)
         assertEquals(PersonNeck.NONE, DressUp(scarf = DressScarf.NONE).wear(winter).neck)
         val wet = DressUp(DressTop.QUILT, DressScarf.BERRY).wear(rain)
-        assertFalse(wet.wearsRaincoat)
+        assertTrue(wet.wearsRaincoat)
         assertEquals(PersonHeld.OPEN, wet.held)
         app.getSharedPreferences("person_dress_up", 0).edit()
             .putString("top", "old_id").putString("scarf", DressScarf.SKY.name).apply()
@@ -68,6 +68,77 @@ class DressUpTest {
                 }
             }
             assertEquals(16, images.size)
+        }
+    }
+
+    @Test fun eachDesignKeepsSevenDistinctWeatherCutsAtBothDisplaySizesAndInEveryPose() {
+        val designs = DressTop.entries.filter { it != DressTop.AUTO }
+        val poses = listOf(PersonHeld.NONE, PersonHeld.FOLDED, PersonHeld.OPEN)
+        val evidence = System.getProperty("tenki.figure.audit").orEmpty()
+        for ((width, height) in listOf(132 to 200, 52 to 104)) {
+            for (pose in poses) {
+                val sheet = Bitmap.createBitmap(width * 7, height * designs.size, Bitmap.Config.ARGB_8888)
+                val sheetCanvas = Canvas(sheet)
+                val designImages = List(7) { mutableSetOf<Int>() }
+                for ((row, design) in designs.withIndex()) {
+                    val silhouettes = mutableSetOf<Int>()
+                    for (rank in 0..6) {
+                        // Hold the pose, hair and accessories constant, so distinct pictures
+                        // must come from the clothing and not from gloves, hats or a scarf.
+                        val base = PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, 0.0).copy(
+                            held = pose, neck = PersonNeck.NONE, mittens = false, shiver = false, sweat = false
+                        )
+                        val portrait = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        PersonComposer.draw(Canvas(portrait), app, DressUp(design).wear(base),
+                            0f, 0f, width.toFloat(), height.toFloat())
+                        val pixels = IntArray(width * height)
+                        portrait.getPixels(pixels, 0, width, 0, 0, width, height)
+                        assertTrue("Designs look identical: $design/$rank/$pose", designImages[rank].add(pixels.contentHashCode()))
+                        // Limit the silhouette check to the torso, so shorts vs trousers or
+                        // a different shoe cannot make two otherwise identical cuts pass.
+                        val contour = (height * 44 / 100 until height * 74 / 100).map { y ->
+                            (width / 8 until width * 7 / 8).count { x -> Color.alpha(pixels[y * width + x]) >= 128 }
+                        }
+                        assertTrue("Missing or repeated silhouette: $design/$rank/$pose/$width", silhouettes.add(contour.hashCode()))
+                        sheetCanvas.drawBitmap(portrait, (width * rank).toFloat(), (height * row).toFloat(), null)
+                        portrait.recycle()
+                    }
+                }
+                if (evidence.isNotEmpty()) {
+                    val file = java.io.File(evidence, "wardrobe-${width}x${height}-$pose.png")
+                    file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+                sheet.recycle()
+            }
+        }
+    }
+
+    @Test fun longCoatsKeepBothRestingHandsAndTheUmbrellaGripVisible() {
+        for (design in DressTop.entries.filter { it != DressTop.AUTO }) {
+            for (held in listOf(PersonHeld.NONE, PersonHeld.FOLDED, PersonHeld.OPEN)) {
+                val base = DressUp(design).wear(PersonFigure.spec(6, Rules.UmbrellaLevel.NONE, 0.0))
+                fun render(mittens: Boolean) = Bitmap.createBitmap(132, 200, Bitmap.Config.ARGB_8888).also {
+                    PersonComposer.draw(Canvas(it), app, base.copy(held = held, mittens = mittens), 0f, 0f, 132f, 200f)
+                }
+                val bare = render(false)
+                val gloved = render(true)
+                for (left in listOf(0, 66)) {
+                    val handVisible = (left until left + 66).any { x ->
+                        (80 until 153).any { y -> bare.getPixel(x, y) != gloved.getPixel(x, y) }
+                    }
+                    assertTrue("Coat covered one hand: $design/$held/$left", handVisible)
+                }
+            }
+        }
+    }
+
+    @Test fun customDesignLeavesTheRaincoatAndItsHoodInPlace() {
+        val rain = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0)
+        fun render(spec: PersonSpec) = Bitmap.createBitmap(132, 200, Bitmap.Config.ARGB_8888).also {
+            PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 132f, 200f)
+        }
+        for (top in DressTop.entries) {
+            assertTrue(render(rain).sameAs(render(DressUp(top = top, hair = DressHair.GALE).wear(rain))))
         }
     }
 
@@ -190,7 +261,7 @@ class DressUpTest {
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
         val now = System.currentTimeMillis()
         val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
-        MainActivity.nowMillis = { today.atTime(10, 0).atZone(WidgetSnapshot.tokyo).toInstant().toEpochMilli() }
+        MainActivity.nowMillis = { now }
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
             ScreenshotSupport.onDate(ScreenshotSupport.sunnyCacheJson(), today), now, now)

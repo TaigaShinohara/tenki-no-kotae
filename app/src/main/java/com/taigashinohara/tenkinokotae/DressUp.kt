@@ -13,11 +13,11 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 enum class DressTop(val label: String, val rest: Int = 0, val carry: Int = 0, val open: Int = 0) {
-    AUTO("天気に合わせる"),
-    STRIPE("ボーダーTシャツ", R.drawable.dress_stripe_rest, R.drawable.dress_stripe_carry, R.drawable.dress_stripe_open),
-    SAGE("セージのカーディガン", R.drawable.dress_sage_rest, R.drawable.dress_sage_carry, R.drawable.dress_sage_open),
-    CABLE("レンガ色のケーブルニット", R.drawable.dress_cable_rest, R.drawable.dress_cable_carry, R.drawable.dress_cable_open),
-    QUILT("紺のキルトジャケット", R.drawable.dress_quilt_rest, R.drawable.dress_quilt_carry, R.drawable.dress_quilt_open)
+    AUTO("標準"),
+    STRIPE("生成りのボーダー", R.drawable.dress_stripe_rest, R.drawable.dress_stripe_carry, R.drawable.dress_stripe_open),
+    SAGE("セージグリーン", R.drawable.dress_sage_rest, R.drawable.dress_sage_carry, R.drawable.dress_sage_open),
+    CABLE("レンガ色のケーブル柄", R.drawable.dress_cable_rest, R.drawable.dress_cable_carry, R.drawable.dress_cable_open),
+    QUILT("紺のキルト柄", R.drawable.dress_quilt_rest, R.drawable.dress_quilt_carry, R.drawable.dress_quilt_open)
 }
 
 enum class DressScarf(val label: String, val art: Int = 0) {
@@ -115,7 +115,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
         })
         col.addView(spinner)
     }
-    picker("上半身の服", DressTop.entries.map { it.label }, selection.top.ordinal) {
+    picker("服のデザイン（厚さは天気に合わせます）", DressTop.entries.map { it.label }, selection.top.ordinal) {
         choose(selection.copy(top = DressTop.entries[it]))
     }
     picker("マフラー", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {

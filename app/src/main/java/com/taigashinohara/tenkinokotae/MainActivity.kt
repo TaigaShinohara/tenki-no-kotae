@@ -1066,8 +1066,8 @@ class MainActivity : Activity() {
     /** Re-evaluate the selected date at midnight, 19:00 and the end of an overnight outing. */
     private fun checkForecastTime() {
         if (!resumed) return
-        val now = System.currentTimeMillis()
-        val local = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo)
+        val now = nowMillis()
+        val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
         val calendarDate = local.toLocalDate()
         val activeDate = prefs.outingHours().activeDate(calendarDate, local.toLocalTime())
         val night = local.hour >= Rules.NIGHT_SWITCH_HOUR
@@ -1198,7 +1198,7 @@ class MainActivity : Activity() {
         staleCache = false
         detailScrollY = 0
         val target = city()
-        val requestedAt = System.currentTimeMillis()
+        val requestedAt = nowMillis()
         lastAttemptAt = requestedAt
 
         // Cache-first display (FETCH_REVIEW #3). The intro staging is
@@ -1216,9 +1216,9 @@ class MainActivity : Activity() {
     }
 
     private fun showCachedForecast(target: City): Boolean {
-        val now = System.currentTimeMillis()
-        val active = ForecastTarget.widget(prefs, nowMillis())
-        val local = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo)
+        val now = nowMillis()
+        val active = ForecastTarget.widget(prefs, now)
+        val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
         val date = forecastSelection.preferredDate(local.toLocalDate(), local.toLocalTime(), active.hours)
         val record = ForecastStore.latest(prefs, target, now, active.copy(date = date))
             ?: ForecastStore.latest(prefs, target, now) ?: return false
@@ -1226,7 +1226,7 @@ class MainActivity : Activity() {
         forecastFetchedAt = record.fetchedAt
         backupMode = record.source == ForecastSource.BACKUP
         backupYesterday = if (backupMode) {
-            ForecastStore.previousDay(prefs, target, todayTokyo(), System.currentTimeMillis())
+            ForecastStore.previousDay(prefs, target, todayTokyo(), now)
         } else null
         return true
     }
@@ -1258,7 +1258,7 @@ class MainActivity : Activity() {
         fun saveAndShow(body: String, source: ForecastSource, settle: Boolean): Boolean {
             if (!current()) return false
             try {
-                ForecastStore.save(prefs, target, source, body, requestedAt, System.currentTimeMillis())
+                ForecastStore.save(prefs, target, source, body, requestedAt, nowMillis())
             } catch (e: Exception) {
                 if (source == ForecastSource.PRIMARY) primaryError = e
                 return false
@@ -1374,7 +1374,7 @@ class MainActivity : Activity() {
                     backupText.get()?.let { bText ->
                         try {
                             ForecastStore.save(prefs, target, ForecastSource.BACKUP, bText,
-                                requestedAt, System.currentTimeMillis())
+                                requestedAt, nowMillis())
                         } catch (ignored: Exception) {
                             // an unparsable backup response is not cached
                         }
@@ -2460,7 +2460,8 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         if (weatherPerson == null) personRow.visibility = View.GONE
         person.contentDescription = buildString {
-            append("${dispWord}の服装：").append(if (personSpec.top == DressTop.AUTO) clothingChip else personSpec.top.label)
+            append("${dispWord}の服装：").append(clothingChip)
+            if (personSpec.top != DressTop.AUTO && !personSpec.wearsRaincoat) append("、").append(personSpec.top.label)
             if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             if (personSpec.wearsRaincoat) append("、レインコートを着ている")

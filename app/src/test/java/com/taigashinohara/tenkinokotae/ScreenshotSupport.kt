@@ -323,11 +323,8 @@ object ScreenshotSupport {
         val prefs = context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
         prefs.edit()
             .putString("cache_大阪", json)
-            // The stamp uses the REAL clock on purpose: the app's
-            // cache-freshness checks read the real clock (they are
-            // not part of the nowMillis seam), so a frozen stamp
-            // would age past the 24 h freshness window.
-            .putLong("cache_at_大阪", System.currentTimeMillis())
+            // Use a fixed acquisition time so the visible timestamp can be compared pixel for pixel.
+            .putLong("cache_at_大阪", fixedNowMillis() - 60_000)
             .commit()
     }
 
