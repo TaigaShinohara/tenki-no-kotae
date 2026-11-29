@@ -17,6 +17,7 @@
             android:id="@+id/widget_city"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:includeFontPadding="false"
             android:textColor="#B9C4CE"
             android:textSize="12sp" />
 
@@ -24,6 +25,7 @@
             android:id="@+id/widget_updated"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:includeFontPadding="false"
             android:textColor="#C7D2DE"
             android:textSize="11sp" />
 
@@ -34,6 +36,7 @@
             android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="2"
+            android:includeFontPadding="false"
             android:textColor="#F5F1EA"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -42,8 +45,9 @@
             android:id="@+id/widget_answers"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:lineSpacingMultiplier="1.25"
+            android:layout_marginTop="3dp"
+            android:lineSpacingMultiplier="1.0"
+            android:includeFontPadding="false"
             android:textColor="#F5F1EA"
             android:textSize="13sp" />
     </LinearLayout>

@@ -211,6 +211,10 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
                 val scale = context.resources.configuration.fontScale
                 val compact = (width > 0 && width < 250 * scale) || (height > 0 && height < 154 * scale)
+                val density = context.resources.displayMetrics.density
+                val side = (8 * density).toInt()
+                val vertical = if (compact) (3 * density).toInt() else side
+                views.setViewPadding(R.id.widget_root, side, vertical, side, vertical)
                 val face = faceFor(data, nowMinutesTokyo())
                 val dayFace = face == WidgetFace.DAY || face == WidgetFace.DAY_WET
                 views.setInt(

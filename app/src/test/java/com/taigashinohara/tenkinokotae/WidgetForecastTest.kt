@@ -11,7 +11,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
 class WidgetForecastTest {
     @org.junit.Before fun initializeWidgetScheduler() {
         androidx.startup.AppInitializer.getInstance(app)
@@ -187,7 +188,7 @@ class WidgetForecastTest {
         assertEquals(3, answers.layout.lineCount)
         val bounds = android.graphics.Rect()
         assertTrue(answers.getLocalVisibleRect(bounds))
-        assertTrue("last answer is clipped: $bounds", bounds.bottom >= answers.compoundPaddingTop + answers.layout.getLineBottom(2))
+        assertTrue("last answer is clipped: $bounds (text height = ${answers.layout.height}, visible = ${answers.height})", bounds.bottom >= answers.compoundPaddingTop + answers.layout.getLineBottom(2))
         assertEquals(android.view.View.GONE, view.findViewById<android.view.View>(R.id.widget_person).visibility)
     }
 }
