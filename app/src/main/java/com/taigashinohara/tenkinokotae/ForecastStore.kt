@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.time.LocalDate
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import org.json.JSONObject
 
 internal enum class ForecastSource(val prefix: String) {
@@ -23,19 +25,45 @@ internal data class ForecastRecord(
 )
 
 /** Count usable clothing, rain and UV inputs within the chosen outing, including the next day. */
-internal data class ForecastTarget(val date: LocalDate, val hours: OutingHours) {
-    val completeScore: Int get() = hours.offsets.count() * 3
+internal data class ForecastTarget(val date: LocalDate, val hours: OutingHours, val localNow: LocalDateTime) {
+    data class Coverage(val decision: Int, val outing: Int) : Comparable<Coverage> {
+        override fun compareTo(other: Coverage): Int = compareValuesBy(this, other, { it.decision }, { it.outing })
+    }
 
-    fun score(forecast: Forecast): Int = forecast.trip(date, hours).values.sumOf { hour ->
-        listOf(hour.apparent.isFinite() && hour.wind.isFinite(),
-            hour.precip.isFinite() || (hour.precipProb ?: 0) >= 30, hour.uv.isFinite()).count { it }
+    private val decisionStart: Int
+        get() {
+            val hour = ChronoUnit.HOURS.between(date.atStartOfDay(), localNow.truncatedTo(ChronoUnit.HOURS))
+            return if (hour in hours.start until hours.offsets.last) hour.toInt() else hours.start
+        }
+    val completeScore: Int get() = (hours.offsets.last - decisionStart + 1) * 3
+    fun score(forecast: Forecast): Int = coverage(forecast).decision
+
+    private val HourEntry.hasClothing get() = apparent.isFinite() && wind.isFinite()
+    private val HourEntry.hasRain get() = precip.isFinite() || (precipProb ?: 0) >= 30
+
+    fun coverage(forecast: Forecast, missingFrom: Forecast? = null): Coverage {
+        val start = decisionStart
+        val other = missingFrom?.trip(date, hours).orEmpty()
+        var decision = 0
+        var outing = 0
+        for ((offset, hour) in forecast.trip(date, hours)) {
+            val covered = other[offset]
+            val usable = listOf(
+                hour.hasClothing && covered?.hasClothing != true,
+                hour.hasRain && covered?.hasRain != true,
+                hour.uv.isFinite() && covered?.uv?.isFinite() != true
+            ).count { it }
+            outing += usable
+            if (offset >= start) decision += usable
+        }
+        return Coverage(decision, outing)
     }
 
     companion object {
         fun widget(prefs: SharedPreferences, now: Long): ForecastTarget {
             val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
             val hours = prefs.outingHours()
-            return ForecastTarget(hours.activeDate(local.toLocalDate(), local.toLocalTime()), hours)
+            return ForecastTarget(hours.activeDate(local.toLocalDate(), local.toLocalTime()), hours, local.toLocalDateTime())
         }
     }
 }
@@ -72,16 +100,16 @@ internal object ForecastStore {
             read(prefs, city, source)?.let { return it }
         }
         val edit = prefs.edit()
-        // A rolling MET forecast can lose the start of today's outing. Retain one full(er) prior
-        // response alongside the latest, so tomorrow can still use the newly fetched forecast.
+        // Keep one prior response when it supplies hours or measurements the new one lacks.
+        // A short late-evening forecast can become the best candidate as the current hour advances.
         if (valid(previousAt, fetchedAt)) {
             val window = target ?: ForecastTarget.widget(prefs, fetchedAt)
             val previous = read(prefs, city, source)
-            val newScore = window.score(parsed)
-            if (previous != null && window.score(previous.forecast) > newScore) {
+            val previousExtra = previous?.let { window.coverage(it.forecast, missingFrom = parsed) }
+            if (previous != null && previousExtra != null && previousExtra.outing > 0) {
                 val retainedPrefix = "retained_$prefix"
                 val existing = read(prefs, city, source, retainedPrefix)?.takeIf { valid(it.fetchedAt, fetchedAt) }
-                if (existing == null || window.score(previous.forecast) >= window.score(existing.forecast)) {
+                if (existing == null || previousExtra >= window.coverage(existing.forecast, missingFrom = parsed)) {
                     edit.putString("${retainedPrefix}_${city.name}", prefs.getString("${prefix}_${city.name}", null))
                         .putLong("${retainedPrefix}_at_${city.name}", previous.fetchedAt)
                         .putLong("${retainedPrefix}_request_${city.name}", previous.requestedAt)
@@ -135,9 +163,11 @@ internal object ForecastStore {
                 }
             }
         }
-        return candidates.map { it to (target?.score(it.forecast) ?: 1) }
-            .filter { it.second > 0 }
-            .maxWithOrNull(compareBy({ it.second }, { it.first.requestedAt },
-                { it.first.source == ForecastSource.PRIMARY }))?.first
+        val byRequest = compareBy<ForecastRecord>({ it.requestedAt }, { it.source == ForecastSource.PRIMARY })
+        if (target == null) return candidates.maxWithOrNull(byRequest)
+        return candidates.map { it to target.coverage(it.forecast) }
+            .filter { it.second.outing > 0 }
+            .maxWithOrNull(compareBy<Pair<ForecastRecord, ForecastTarget.Coverage>> { it.second }
+                .thenBy(byRequest) { it.first })?.first
     }
 }

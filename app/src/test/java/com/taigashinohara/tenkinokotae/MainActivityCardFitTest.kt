@@ -18,20 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * The card-fit guard (v0.1.44): the user's real-device report —
- * card text not sitting inside the cards — answered by fitting the
- * card text sizes by measurement and scaling the line heights
- * with the fitted size and the device font scale. This test drives
- * the longest-text day (ScreenshotSupport.longestCacheJson: the
- * longest clothing answer, the strongest sunscreen answer, the
- * steepest pressure fall with its longest note) at the default
- * font scale and at font scale 1.3, and asserts at the layout
- * level that every line of every card text lies inside its card:
- * no line wider than the text view, no ellipsized line, no child
- * extending past the card's bottom edge, and all four cards one
- * height. The 1.3 golden records the shrunk form for the eye.
- */
+/** The two remaining answer cards and the complete clothing headline must fit at each font scale. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
@@ -68,9 +55,9 @@ class MainActivityCardFitTest {
         return activity
     }
 
-    /** The four answer cards, found through their labels. */
+    /** The answer cards, found through their labels. */
     private fun cards(decor: View): List<ViewGroup> =
-        listOf("服装", "帰宅までの雨傘", "日焼け止め", "気圧").map { label ->
+        listOf("帰宅までの雨傘", "日焼け止め").map { label ->
             val labelView = ScreenshotSupport.findByText(decor, label)
             assertNotNull("card label $label not found", labelView)
             labelView!!.parent as ViewGroup
@@ -96,8 +83,8 @@ class MainActivityCardFitTest {
         val cards = cards(decor)
         val heights = cards.map { it.height }
         assertTrue(
-            "the four cards must share one height, got $heights",
-            heights[0] == heights[1] && heights[2] == heights[3]
+            "both cards must share one height, got $heights",
+            heights.distinct().size == 1
         )
         for ((i, card) in cards.withIndex()) {
             for (j in 0 until card.childCount) {
@@ -114,19 +101,9 @@ class MainActivityCardFitTest {
         }
     }
 
-    /**
-     * The whole stack must still fit: the last small line （帰り）
-     * ends above the tab bar — the guard the SmallScreenTest runs
-     * at 360x640, repeated here because the longest day is also the
-     * tallest stack (broken conclusion + top pressure line +
-     * three-line answers + note).
-     */
     private fun assertStackFits(activity: MainActivity) {
         val decor = activity.window.decorView
-        val returnAdvice = ScreenshotSupport.textViews(decor).firstOrNull {
-            it.text?.toString()?.startsWith("帰り") == true
-        }
-        assertNotNull("the 帰り small line should be present", returnAdvice)
+        val returnAdvice = requireNotNull(ScreenshotSupport.findByText(decor, "帰宅までの雨傘"))
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
@@ -138,7 +115,7 @@ class MainActivityCardFitTest {
         val tabLoc = IntArray(2)
         home!!.getLocationInWindow(tabLoc)
         val lineLoc = IntArray(2)
-        returnAdvice!!.getLocationInWindow(lineLoc)
+        returnAdvice.getLocationInWindow(lineLoc)
         assertTrue(
             "帰り line bottom (${lineLoc[1] + returnAdvice.height}) must stay above " +
                 "the tab bar top (${tabLoc[1]})",
@@ -150,15 +127,11 @@ class MainActivityCardFitTest {
     private fun assertLongestDayShown(decor: View) {
         assertNotNull(
             "the longest clothing answer should be up",
-            ScreenshotSupport.findByText(decor, "トレーナー／薄手ニット＋ライトアウター")
+            ScreenshotSupport.textViews(decor).singleOrNull { it.text.toString().replace("\n", "") == "トレーナーか薄手ニット＋ライトアウター" }?.also { assertTextFits(it, "clothes") }
         )
         assertNotNull(
             "the strongest sunscreen answer should be up",
             ScreenshotSupport.findByText(decor, "必須＋帽子か日傘も")
-        )
-        assertNotNull(
-            "the pressure card should answer 急降下",
-            ScreenshotSupport.findByText(decor, "急降下")
         )
         val topLine = ScreenshotSupport.textViews(decor).firstOrNull {
             it.text.toString().contains("時に低下") && it.text.toString().contains("休憩")

@@ -125,8 +125,8 @@ class MainActivityScreenshotTest {
             "night home should offer the back-to-today toggle",
             ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")
         )
-        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日は") })
-        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日の帰り：") })
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日の外出") })
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text == "雨傘" })
         org.junit.Assert.assertFalse(ScreenshotSupport.textViews(decor).any { it.text.startsWith("今夜") })
         captureWith(activity, "home_night.png", night = true)
         // The toggle pins today for this display session: the label
@@ -143,7 +143,7 @@ class MainActivityScreenshotTest {
         assertNotNull(
             "after the toggle, the evening line should be back",
             ScreenshotSupport.textViews(decor).firstOrNull {
-                it.text?.toString()?.startsWith("帰り") == true
+                it.text.toString() == "今から22時の帰宅まで"
             }
         )
     }
@@ -174,6 +174,7 @@ class MainActivityScreenshotTest {
     fun personTest_figurePlayground() {
         val activity = launch()
         clickTab(activity, "設定")
+        ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け")!!.performClick()
         val open = ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く")
         assertNotNull("person-test entry button not found", open)
         ScreenshotSupport.repinClock() // showPersonTest re-bakes the sky too
