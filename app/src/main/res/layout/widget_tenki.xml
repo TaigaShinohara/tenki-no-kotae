@@ -52,11 +52,28 @@
             android:textSize="13sp" />
     </LinearLayout>
 
-    <ImageView
-        android:id="@+id/widget_person"
-        android:layout_width="52dp"
-        android:layout_height="104dp"
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_gravity="center_vertical"
-        android:contentDescription="今日の人"
-        android:scaleType="fitCenter" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/widget_person"
+            android:layout_width="52dp"
+            android:layout_height="104dp"
+            android:contentDescription="今日の人"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/widget_parasol_caption"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            android:includeFontPadding="false"
+            android:text="@string/parasol"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>

@@ -1,6 +1,7 @@
 package com.taigashinohara.tenkinokotae
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /** Both endpoints are included. A return hour earlier than departure belongs to the following day. */
 data class OutingHours(val start: Int = 7, val end: Int = 22) {
@@ -22,7 +23,9 @@ data class OutingAdvice(
     val returnLine: String,
     val coverageNote: String?,
     val hours: List<HourEntry>,
-    val conclusion: String
+    val conclusion: String,
+    val remainingTrip: Boolean = false,
+    val comparisonPhrase: String? = null
 )
 
 internal fun Forecast.trip(date: LocalDate, hours: OutingHours): Map<Int, HourEntry> {
@@ -36,15 +39,32 @@ internal fun Forecast.trip(date: LocalDate, hours: OutingHours): Map<Int, HourEn
     }
 }
 
-private fun hourLabel(offset: Int) = "${if (offset >= 24) "翌" else ""}${offset % 24}時"
+private fun hourLabel(offset: Int, reference: Int = 0) =
+    "${if (offset / 24 > reference / 24) "翌" else ""}${offset % 24}時"
 
-/** Derives each answer from the same outing. Missing samples cannot establish a dry or low-UV trip. */
+private fun Map<Int, HourEntry>.umbrellaFor(offsets: IntRange, currentOffset: Int?): Rules.Umbrella? {
+    val samples = offsets.mapNotNull { this[it] }
+    val answer = Rules.umbrella(samples)
+    if (answer.level == Rules.UmbrellaLevel.NONE) {
+        if (samples.count { it.precip.isFinite() } != offsets.count()) return null
+        if (currentOffset == null) return answer
+        return answer.copy(note = "今から${hourLabel(offsets.last, currentOffset)}まで雨の心配は小さめ")
+    }
+    val firstWet = offsets.firstOrNull { offset ->
+        this[offset]?.let { it.precip >= 0.1 || (it.precipProb ?: 0) >= 30 } == true
+    } ?: return answer
+    val timing = if (firstWet == currentOffset) "今の時間帯" else "${hourLabel(firstWet, currentOffset ?: 0)}ごろ"
+    return answer.copy(note = "${timing}に雨の可能性")
+}
+
+/** [now] is local to the forecast. While out, rain and UV cover the rest of the outing. */
 fun outingAdvice(
     forecast: Forecast,
     date: LocalDate,
     hours: OutingHours = OutingHours(),
     feelOffset: Int = 0,
-    base: String = "昨日"
+    base: String = "昨日",
+    now: LocalDateTime? = null
 ): OutingAdvice {
     val trip = forecast.trip(date, hours)
     val entries = trip.values.toList()
@@ -60,28 +80,27 @@ fun outingAdvice(
     val matchedDiffs = trip.mapNotNull { (offset, hour) ->
         previous[offset]?.let { hour.apparent - it.apparent }?.takeIf { it.isFinite() }
     }
+    val comparisonPhrase = if (matchedDiffs.isEmpty()) null else Rules.diffWord(matchedDiffs.average(), base).phrase
     val conclusion = when {
         clothing == null -> "服装の判断に必要な予報がありません"
-        matchedDiffs.isEmpty() -> clothing.lead
-        else -> "${Rules.diffWord(matchedDiffs.average(), base).phrase}。${clothing.lead}"
+        comparisonPhrase == null -> clothing.lead
+        else -> "${comparisonPhrase}。${clothing.lead}"
     }
-
-    val wetTimes = trip.filterValues { it.precip >= 0.1 || (it.precipProb ?: 0) >= 30 }.keys
-    val precipitationComplete = entries.count { it.precip.isFinite() } == count
-    val umbrella = when {
-        wetTimes.isNotEmpty() -> {
-            val first = hourLabel(wetTimes.first())
-            val note = if (wetTimes.size == 1) "${first}ごろに雨の可能性" else "${first}ごろから雨の可能性"
-            Rules.umbrella(entries).copy(note = note)
-        }
-        precipitationComplete -> Rules.umbrella(entries)
-        else -> null
-    }
-    val uvs = entries.map { it.uv }.filter { it.isFinite() }
-    val uvMax = uvs.maxOrNull()?.takeIf { uvs.size == count || it >= 3.0 }
-    val sunscreen = uvMax?.let(Rules::sunscreen)
 
     val returnOffset = hours.offsets.last
+    val departure = date.atTime(hours.start, 0)
+    val arrival = date.atStartOfDay().plusHours(returnOffset.toLong())
+    val finished = now != null && now >= arrival
+    // The outing ends at the scheduled return. Until then, include its hourly forecast.
+    val currentOffset = now?.takeIf { it >= departure && it < arrival }?.let {
+        if (it.toLocalDate() == date) it.hour else it.hour + 24
+    }
+    val decisionHours = (currentOffset ?: hours.start)..returnOffset
+    val umbrella = trip.umbrellaFor(decisionHours, currentOffset)
+    val uvs = decisionHours.mapNotNull { trip[it]?.uv?.takeIf(Double::isFinite) }
+    val uvMax = uvs.maxOrNull()?.takeIf { uvs.size == decisionHours.count() || it >= 3.0 }
+    val sunscreen = uvMax?.let(Rules::sunscreen)
+
     // Compare actual temperatures at the trip's ends to a warmer part of the same outing.
     val peak = temperatures.maxOrNull()
     fun cooler(offset: Int): Boolean {
@@ -92,28 +111,39 @@ fun outingAdvice(
     }
     val coolReturn = cooler(returnOffset)
     val layerNote = when {
+        finished -> null
         coolReturn -> "帰るころは冷える。羽織りを持って"
-        cooler(hours.start) -> "出発時は冷える。羽織りを持って"
+        (now == null || now <= departure) && cooler(hours.start) -> "出発時は冷える。羽織りを持って"
         else -> null
     }
-    val returnStart = maxOf(hours.start, returnOffset - 2)
-    val rainyReturn = wetTimes.firstOrNull { it >= returnStart }
-    val returnComplete = (returnStart..returnOffset).all { offset ->
-        trip[offset]?.let { it.precip.isFinite() && it.apparent.isFinite() } == true
-    }
-    val returnLine = when {
-        rainyReturn != null && coolReturn -> "帰り：${hourLabel(rainyReturn)}ごろは雨。傘と羽織りを"
-        rainyReturn != null -> "帰り：${hourLabel(rainyReturn)}ごろは雨。傘を持って"
-        coolReturn -> "帰り：${hourLabel(returnOffset)}ごろは羽織りを"
-        !returnComplete -> "帰りの予報は一部未取得です"
-        else -> "帰り：${hourLabel(returnOffset)}ごろの雨の心配は小さめ"
+    val returnLine = if (finished) {
+        val endDate = if (arrival.toLocalDate() == now?.toLocalDate()) "" else "${arrival.monthValue}月${arrival.dayOfMonth}日"
+        "帰り：${endDate}${arrival.hour}時で外出時間は終了"
+    } else {
+        val returnUmbrella = if (currentOffset != null) umbrella else {
+            trip.umbrellaFor(maxOf(hours.start, returnOffset - 2)..returnOffset, null)
+        }
+        val returnHour = hourLabel(returnOffset, currentOffset ?: 0)
+        val rainAction = when (returnUmbrella?.level) {
+            Rules.UmbrellaLevel.NEED -> "雨傘が必要"
+            Rules.UmbrellaLevel.FOLDING -> "折りたたみ傘を"
+            Rules.UmbrellaLevel.NONE -> "雨傘は不要"
+            null -> "雨の予報が足りず、傘は未判定"
+        }
+        val returnTiming = when {
+            currentOffset != null -> "今から${returnHour}の帰宅まで、"
+            returnUmbrella != null && returnUmbrella.level != Rules.UmbrellaLevel.NONE -> "${returnUmbrella.note}。"
+            else -> "${returnHour}ごろ、"
+        }
+        "帰り：${returnTiming}${rainAction}" + if (coolReturn) "。羽織りもあると安心" else ""
     }
     val coverageNote = when {
         trip.isEmpty() -> "外出時間の予報がまだありません"
-        entries.size < count || !precipitationComplete || uvs.size < count ||
+        entries.size < count || decisionHours.any { trip[it]?.precip?.isFinite() != true } ||
+            uvs.size < decisionHours.count() ||
             temperatures.size < count || winds.size < count -> "外出時間の予報は一部未取得です"
         else -> null
     }
     return OutingAdvice(date, clothing, umbrella, sunscreen, uvMax, layerNote, returnLine,
-        coverageNote, entries, conclusion)
+        coverageNote, entries, conclusion, remainingTrip = currentOffset != null, comparisonPhrase = comparisonPhrase)
 }
