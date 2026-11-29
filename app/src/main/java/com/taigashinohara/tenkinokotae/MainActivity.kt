@@ -863,6 +863,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("tenki_prefs", MODE_PRIVATE) }
 
     private var forecast: Forecast? = null
+    private var forecastError: String? = null
     private var loading = false
     private var currentTab = 0
     /**
@@ -1170,7 +1171,7 @@ class MainActivity : Activity() {
             if (old != gen) stopGeneration(old)
         }
         loadInFlight = true
-        loading = true
+        forecastError = null
         staleCache = false
         detailScrollY = 0
         val target = city()
@@ -1179,7 +1180,8 @@ class MainActivity : Activity() {
         // not replayed for a cache display, nor for its replacement.
         val cachedShown = showCachedForecast(target)
         introAnimate = !cachedShown
-        if (cachedShown) loading = false
+        loading = !cachedShown
+        if (!cachedShown) forecast = null
         showScreen(currentTab)
 
         thread { runFetch(gen, target, cachedShown) }
@@ -1324,10 +1326,10 @@ class MainActivity : Activity() {
                 if (cachedShown) {
                     staleCache = true
                     introAnimate = false
-                    showScreen(currentTab)
                 } else {
-                    showError(primaryError?.message ?: "不明なエラー")
+                    forecastError = primaryError?.message ?: "不明なエラー"
                 }
+                if (currentTab != 2) showScreen(currentTab)
             }
         }
 
@@ -1580,13 +1582,13 @@ class MainActivity : Activity() {
                 b.icon.iconColor = sub
             }
         }
-        if (loading) { showLoading(); return }
         val f = forecast
-        if (f == null) { showError("まだ取得していません", network = false); return }
-        when (idx) {
-            0 -> showHome(f)
-            1 -> showDetail(f)
-            else -> showSettings()
+        when {
+            idx == 2 -> showSettings()
+            loading -> showLoading()
+            f == null -> showError(forecastError ?: "まだ取得していません", network = forecastError != null)
+            idx == 0 -> showHome(f)
+            else -> showDetail(f)
         }
     }
 
