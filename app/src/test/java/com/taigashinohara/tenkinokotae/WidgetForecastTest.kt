@@ -141,7 +141,7 @@ class WidgetForecastTest {
             ScreenshotSupport.awaitSettled(activity)
             val generation = MainActivity::class.java.getDeclaredField("loadGeneration").apply { isAccessible = true }
             val initial = generation.getInt(activity)
-            val fetched = System.currentTimeMillis()
+            val fetched = MainActivity.nowMillis()
             ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "傘がいる"))

@@ -261,7 +261,7 @@ class DressUpTest {
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
         val now = System.currentTimeMillis()
         val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
-        MainActivity.nowMillis = { today.atTime(10, 0).atZone(WidgetSnapshot.tokyo).toInstant().toEpochMilli() }
+        MainActivity.nowMillis = { now }
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
             ScreenshotSupport.onDate(ScreenshotSupport.sunnyCacheJson(), today), now, now)
