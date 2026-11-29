@@ -83,18 +83,17 @@ object Rules {
      * 日は null（判定は発動しない）。
      */
     fun daytimeFeelAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 }
+        val hs = day.hours.filter { it.hour in 9..18 && it.apparent.isFinite() }
         if (hs.isEmpty()) return null
         return hs.map { it.apparent }.average()
     }
 
     /**
      * 日中（9〜18時）に実在する時間の平均湿度（v0.1.19、マスク判定の
-     * 入力）。窓の時間が1件も無い日は null。湿度を持たないデータ源は
-     * 既定値50で埋まるため、その場合は40%未満にならず発動しない。
+     * 入力）。窓に有効な湿度がない日は null。
      */
     fun daytimeHumidityAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 }
+        val hs = day.hours.filter { it.hour in 9..18 && it.humidity in 0..100 }
         if (hs.isEmpty()) return null
         return hs.map { it.humidity }.average()
     }
@@ -135,8 +134,12 @@ object Rules {
      * 強風（日中最大風速10m/s以上）の日は1ランク厚く。
      */
     fun clothing(day: DayForecast, feelOffset: Int): Clothing {
-        var rank = baseRank(daytimeAvg(day)) + feelOffset
-        if (daytimeMaxWind(day) >= 10.0) rank += 1
+        return clothing(daytimeAvg(day), daytimeMaxWind(day), feelOffset)
+    }
+
+    fun clothing(apparent: Double, maxWind: Double, feelOffset: Int): Clothing {
+        var rank = baseRank(apparent) + feelOffset
+        if (maxWind >= 10.0) rank += 1
         return clothingTable[rank.coerceIn(0, 6)]
     }
 
@@ -152,10 +155,14 @@ object Rules {
         // 決めつけず、その日に残っている時間で判定し直す。
         var window = day.hours.filter { it.hour in 7..18 }
         if (window.isEmpty()) window = day.hours
+        return umbrella(window)
+    }
+
+    fun umbrella(window: List<HourEntry>): Umbrella {
         // 「雨が降る時間」は降水量ベースで数える（確率だけで2時間以上と数えない）
         val rainy = window.filter { it.precip >= 0.1 }
         val probMax = window.maxOfOrNull { it.precipProb ?: 0 } ?: 0
-        val precipMax = window.maxOfOrNull { it.precip } ?: 0.0
+        val precipMax = window.map { it.precip }.filter { it.isFinite() }.maxOrNull() ?: 0.0
         // 降水確率が1件も提供されないデータ源（予備源 MET Norway）では、
         // 確率を使わず降水量だけで判定する。確率がある場合は従来どおり。
         val hasProb = window.any { it.precipProb != null }
@@ -175,8 +182,8 @@ object Rules {
         val noteHours = if (rainy.isNotEmpty()) rainy else window.filter { (it.precipProb ?: 0) >= 30 }
         val note = when {
             noteHours.isEmpty() -> "雨の心配なし"
-            noteHours.all { it.hour >= 15 } -> "夕方だけ降りそう"
-            noteHours.all { it.hour <= 10 } -> "朝だけ降りそう"
+            noteHours.all { it.hour in 15..18 } -> "夕方だけ降りそう"
+            noteHours.all { it.hour in 5..10 } -> "朝だけ降りそう"
             noteHours.size == 1 -> "${noteHours.first().hour}時ごろに通り雨"
             else -> "${noteHours.first().hour}〜${noteHours.last().hour}時ごろ降りそう"
         }
@@ -227,7 +234,7 @@ object Rules {
         val minPressure: Double,
         /** 6時間幅のペアが実在し、低下量を実際に測れたか。false の時 maxDrop6h は「未測定」であって 0.0 の実測ではない。 */
         val dropMeasured: Boolean,
-        /** カードの答え（短い状態語）： 急降下／下がり気味／少し下がり気味／上がり気味／安定。 */
+        /** カードの状態語。低い気圧では低さと傾向を分けて示し、実測できない傾向は未測定とする。 */
         val state: String,
         /** 体調のひとこと（カードの補足）。[visible] の日だけ値を持ち、それ以外は空。 */
         val note: String
@@ -237,7 +244,7 @@ object Rules {
         // 6時間低下は「リストの並び」ではなく実時刻で測る： 時刻 h と
         // h+6 の両方が実在するペアだけを使う（部分日では開始位置が
         // 0時とは限らず、インデックス＝時刻の前提は崩れる）。
-        val byHour = day.hours.associate { it.hour to it.pressure }
+        val byHour = day.hours.filter { it.pressure.isFinite() }.associate { it.hour to it.pressure }
         var maxDrop = 0.0
         var dropEndHour = -1
         var maxRise = 0.0
@@ -249,39 +256,51 @@ object Rules {
             if (d > maxDrop) { maxDrop = d; dropEndHour = h + 6 }
             if (-d > maxRise) maxRise = -d
         }
-        val minP = byHour.values.minOrNull() ?: 1013.0
-        val level = when {
-            maxDrop >= 6.0 || minP < 1003.0 -> 2
-            maxDrop >= 3.0 || minP < 1007.0 -> 1
+        val minP = byHour.values.minOrNull() ?: Double.NaN
+        val dropLevel = when {
+            maxDrop >= 6.0 -> 2
+            maxDrop >= 3.0 -> 1
             maxDrop >= 1.5 -> 0
             else -> -1
+        }
+        val lowLevel = when {
+            minP < 1003.0 -> 2
+            minP < 1007.0 -> 1
+            else -> -1
+        }
+        val level = maxOf(dropLevel, lowLevel)
+        val state = when {
+            dropLevel == 2 -> "急降下"
+            dropLevel == 1 -> "下がり気味"
+            dropLevel == 0 -> "少し下がり気味"
+            lowLevel >= 1 && !measured -> "低め・変化は未測定"
+            lowLevel >= 1 && maxRise >= 3.0 -> "低めで上がり気味"
+            lowLevel >= 1 -> "低めで横ばい"
+            !measured -> "未測定"
+            maxRise >= 3.0 -> "上がり気味"
+            else -> "安定"
         }
         val visible = when (sensitivity) {
             0 -> level >= 2
             2 -> level >= 0
             else -> level >= 1
         }
-        val (title, action) = when (level) {
-            2 -> "気圧が急降下。頭痛・だるさが出やすいかも" to "予定は軽めに。早めの休憩を先に確保して"
-            1 -> "気圧が下がり気味。頭が重くなりやすいかも" to "水分をこまめに。予定は詰めすぎないで"
-            0 -> "気圧は少し下がり気味" to "敏感な人は無理のない範囲で"
-            else -> "" to ""
+        val action = when (level) {
+            2 -> "予定は軽めに。早めの休憩を先に確保して"
+            1 -> "水分をこまめに。予定は詰めすぎないで"
+            0 -> "敏感な人は無理のない範囲で"
+            else -> ""
         }
-        val timing = when {
-            dropEndHour < 0 -> ""
-            dropEndHour <= 11 -> "朝から下がっていく"
-            dropEndHour <= 14 -> "昼ごろから下がっていく"
-            dropEndHour <= 17 -> "午後から下がっていく"
-            else -> "夜にかけて下がっていく"
+        val title = when (dropLevel) {
+            2 -> "気圧が急降下。頭痛・だるさが出やすいかも"
+            1 -> "気圧が下がり気味。頭が重くなりやすいかも"
+            0 -> "気圧は少し下がり気味"
+            else -> if (lowLevel >= 1) "気圧は${state}" else ""
         }
+        val timing = if (dropLevel >= 0) {
+            "${dropEndHour - 6}〜${dropEndHour}時に低下"
+        } else ""
         val isVisible = visible && level >= 0
-        val state = when {
-            level >= 2 -> "急降下"
-            level == 1 -> "下がり気味"
-            level == 0 -> "少し下がり気味"
-            maxRise >= 3.0 -> "上がり気味"
-            else -> "安定"
-        }
         val note = when {
             !isVisible -> ""
             level >= 2 -> "頭痛・だるさが出やすいかも"

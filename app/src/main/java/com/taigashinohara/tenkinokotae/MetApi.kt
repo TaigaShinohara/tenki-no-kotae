@@ -101,20 +101,20 @@ object MetApi {
             val data = item.getJSONObject("data")
             val det = data.getJSONObject("instant").getJSONObject("details")
 
-            val temp = det.optDouble("air_temperature", 0.0)
-            val humidity = det.optDouble("relative_humidity", 50.0)
-            val wind = det.optDouble("wind_speed", 0.0)
+            val temp = det.optDouble("air_temperature", Double.NaN)
+            val humidity = det.optDouble("relative_humidity", Double.NaN)
+            val wind = det.optDouble("wind_speed", Double.NaN)
 
             val n1 = data.optJSONObject("next_1_hours")
             val n6 = data.optJSONObject("next_6_hours")
             val n12 = data.optJSONObject("next_12_hours")
             val precip = when {
                 n1 != null ->
-                    n1.optJSONObject("details")?.optDouble("precipitation_amount", 0.0) ?: 0.0
+                    n1.optJSONObject("details")?.optDouble("precipitation_amount", Double.NaN) ?: Double.NaN
                 n6 != null ->
-                    (n6.optJSONObject("details")?.optDouble("precipitation_amount", 0.0)
-                        ?: 0.0) / 6.0
-                else -> 0.0
+                    (n6.optJSONObject("details")?.optDouble("precipitation_amount", Double.NaN)
+                        ?: Double.NaN) / 6.0
+                else -> Double.NaN
             }
             val symbol = n1?.optJSONObject("summary")?.optString("symbol_code")
                 ?: n6?.optJSONObject("summary")?.optString("symbol_code")
@@ -128,10 +128,10 @@ object MetApi {
                 precipProb = null,
                 precip = precip,
                 weatherCode = symbolToWeatherCode(symbol),
-                pressure = det.optDouble("air_pressure_at_sea_level", 1013.0),
+                pressure = det.optDouble("air_pressure_at_sea_level", Double.NaN),
                 wind = wind,
-                humidity = humidity.toInt(),
-                uv = det.optDouble("ultraviolet_index_clear_sky", 0.0)
+                humidity = if (humidity.isFinite()) humidity.toInt() else -1,
+                uv = det.optDouble("ultraviolet_index_clear_sky", Double.NaN)
             )
             hoursByDate.getOrPut(zdt.toLocalDate().toString()) { mutableListOf() }.add(entry)
         }
@@ -141,10 +141,10 @@ object MetApi {
             DayForecast(
                 date = date,
                 hours = sorted,
-                tempMax = sorted.maxOfOrNull { it.temp } ?: 0.0,
-                tempMin = sorted.minOfOrNull { it.temp } ?: 0.0,
-                apparentMax = sorted.maxOfOrNull { it.apparent } ?: 0.0,
-                uvMax = sorted.maxOfOrNull { it.uv } ?: 0.0,
+                tempMax = sorted.map { it.temp }.filter { it.isFinite() }.maxOrNull() ?: Double.NaN,
+                tempMin = sorted.map { it.temp }.filter { it.isFinite() }.minOrNull() ?: Double.NaN,
+                apparentMax = sorted.map { it.apparent }.filter { it.isFinite() }.maxOrNull() ?: Double.NaN,
+                uvMax = sorted.map { it.uv }.filter { it.isFinite() }.maxOrNull() ?: Double.NaN,
                 sunrise = "",
                 sunset = ""
             )

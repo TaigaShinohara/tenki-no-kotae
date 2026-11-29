@@ -121,8 +121,15 @@ class RulesTest {
     @Test fun pressure_lowAbsolute_triggers() {
         val d = day(pressure = { 1005.0 }) // flat but below 1007
         assertEquals(1, Rules.pressure(d, 1).level)
+        assertEquals("低めで横ばい", Rules.pressure(d, 1).state)
+        assertFalse(Rules.pressure(d, 1).title.contains("下が"))
         val d2 = day(pressure = { 1001.0 }) // below 1003
         assertEquals(2, Rules.pressure(d2, 1).level)
+        assertEquals("低めで横ばい", Rules.pressure(d2, 1).state)
+        val rising = day(pressure = { 1002.0 + it * 0.6 })
+        assertEquals("低めで上がり気味", Rules.pressure(rising, 1).state)
+        val tooShort = d.copy(hours = d.hours.take(4))
+        assertEquals("低め・変化は未測定", Rules.pressure(tooShort, 1).state)
     }
 
     // v0.1.43: the card's state word and note. The state exists every
