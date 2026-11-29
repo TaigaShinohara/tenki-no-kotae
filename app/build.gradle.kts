@@ -81,6 +81,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.9.0")
     testImplementation("junit:junit:4.13.2")
     // Real org.json for local unit tests (android.jar's copy is a stub whose
     // methods throw); lets the MET adapter parse tests run on the JVM.

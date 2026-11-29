@@ -115,6 +115,17 @@ class WeatherApiTest {
         assertEquals(10.0, read("m/s", 10.0), 0.001)
     }
 
+    @Test fun missingWeatherDoesNotProduceZeroUvRainOrDefaultPressure() {
+        val response = JSONObject(twoDayJson())
+        val hourly = response.getJSONObject("hourly")
+        for (field in listOf("uv_index", "precipitation", "pressure_msl", "wind_speed_10m", "relative_humidity_2m")) {
+            hourly.getJSONArray(field).put(9, JSONObject.NULL)
+        }
+        val hour = WeatherApi.parse(response).days.first().hour(9)!!
+        org.junit.Assert.assertTrue(listOf(hour.uv, hour.precip, hour.pressure, hour.wind).all { it.isNaN() })
+        assertEquals(-1, hour.humidity)
+    }
+
     @Test fun parse_precipProbNullMixed() {
         val f = WeatherApi.parse(JSONObject(twoDayJson()))
         val d1 = f.day("2026-11-18")!!

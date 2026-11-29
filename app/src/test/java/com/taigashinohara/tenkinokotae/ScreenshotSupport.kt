@@ -66,6 +66,12 @@ object ScreenshotSupport {
      * the home figure holds a parasol (the v0.1.33/34 rebuilt area) and
      * the conclusion leads with the parasol/sunscreen answers.
      */
+    fun onDate(body: String, target: LocalDate): String =
+        body.replace(Regex("""\d{4}-\d{2}-\d{2}""")) {
+            val offset = java.time.temporal.ChronoUnit.DAYS.between(today(), LocalDate.parse(it.value))
+            target.plusDays(offset).toString()
+        }
+
     fun sunnyCacheJson(): String = weatherCacheJson(
         code = 0, prob = 0, prec = 0.0,
         base = 27.5, amp = 3.5, uvPeak = 9.2,

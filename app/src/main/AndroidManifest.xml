@@ -19,12 +19,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Home-screen widget (v0.1.14). It only reads the snapshot
-             MainActivity saves (TenkiWidget.kt) and never fetches, so
-             it needs no permission of its own. RECEIVE_BOOT_COMPLETED
-             is deliberately NOT declared: the widget host rebinds
-             widgets and calls onUpdate after a reboot by itself, and
-             updatePeriodMillis covers the periodic refresh. -->
         <receiver
             android:name=".TenkiWidgetProvider"
             android:exported="false"

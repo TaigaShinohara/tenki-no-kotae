@@ -10,40 +10,21 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.widget.RemoteViews
-import java.text.SimpleDateFormat
-import java.util.Date
+import android.os.Bundle
+import android.view.View
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/**
- * ホーム画面ウィジェット (v0.1.14): the day's answer on the launcher —
- * city, the conclusion's first sentence, the clothing / umbrella
- * answers, and 「今日の人」 wearing them.
- *
- * Data flow is deliberately one-way and offline: MainActivity saves a
- * [WidgetSnapshot] every time Home is shown, and the widget only ever
- * reads that snapshot (no network from the widget process, ever).
- * With no snapshot yet, the widget shows a placeholder that invites
- * opening the app. Tapping anywhere opens MainActivity.
- *
- * The widget's face was fixed dark (deep slate glass) in both
- * system modes through v0.1.37: a launcher widget sits on arbitrary
- * wallpapers, and the dark face keeps its text above the contrast
- * gates on all of them — the same reason the app's dark palette is
- * defined independently (ART_DIRECTION §10). Since v0.1.38 the face
- * follows the sky instead, in four scanned variants (day / wet-day /
- * night / wet-night — see TenkiWidgetProvider.faceFor): every face
- * is an opaque sky gradient of its own, so the gate argument holds
- * per face; the day faces take navy text throughout (the day's
- * color headlines only the night faces — its light variants fail
- * the gate on the day sky). Snapshots written
- * before v0.1.38 lack the sky fields; their defaults (no code,
- * 06:00/18:00) render the night face until the next Home display
- * refreshes the snapshot. Registered in docs/UI_CATALOG.md
- * (ホーム画面ウィジェット).
- */
+/** Answers are derived from the same dated, per-city forecast used by the activity. */
 object WidgetSnapshot {
-
-    private const val FILE = "tenki_widget"
+    internal val tokyo = ZoneId.of("Asia/Tokyo")
+    private val accentByRank = intArrayOf(
+        0xFFFFA183.toInt(), 0xFFFFAB7A.toInt(), 0xFFDEC978.toInt(), 0xFF93D18D.toInt(),
+        0xFF63C7D4.toInt(), 0xFF7CC7F0.toInt(), 0xFF8FB9F5.toInt()
+    )
 
     data class Data(
         val city: String,
@@ -51,15 +32,8 @@ object WidgetSnapshot {
         val clothing: String,
         val umbrella: String,
         val sunscreen: String,
-        val rank: Int,
-        val umbrellaLevel: String,
-        val uvMax: Double,
-        // v0.1.19: the layered person's extra inputs, so the widget
-        // figure wears the same knit cap / towel / mask as the app's.
-        // The averages are null when the day had no 9–18時 hours.
-        val snow: Boolean = false,
-        val daytimeFeelAvg: Double? = null,
-        val daytimeHumidityAvg: Double? = null,
+        val figure: PersonSpec?,
+        val compactAnswers: String,
         val accentDark: Int,
         // v0.1.38: the sky the widget's face follows — the current
         // hour's weather code (-1 = unknown) and today's sunrise /
@@ -67,62 +41,59 @@ object WidgetSnapshot {
         val weatherCode: Int = -1,
         val sunriseMin: Int = 360,
         val sunsetMin: Int = 1080,
-        val updatedAt: Long
+        val updatedAt: Long,
+        val outingDate: LocalDate
     )
 
-    fun save(ctx: Context, data: Data) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putString("city", data.city)
-            .putString("headline", data.headline)
-            .putString("clothing", data.clothing)
-            .putString("umbrella", data.umbrella)
-            .putString("sunscreen", data.sunscreen)
-            .putInt("rank", data.rank)
-            .putString("umbLevel", data.umbrellaLevel)
-            .putFloat("uvMax", data.uvMax.toFloat())
-            .putBoolean("snow", data.snow)
-            .putBoolean("feelHas", data.daytimeFeelAvg != null)
-            .putFloat("feelAvg", (data.daytimeFeelAvg ?: 0.0).toFloat())
-            .putBoolean("humHas", data.daytimeHumidityAvg != null)
-            .putFloat("humAvg", (data.daytimeHumidityAvg ?: 0.0).toFloat())
-            .putInt("accentDark", data.accentDark)
-            .putInt("weatherCode", data.weatherCode)
-            .putInt("sunriseMin", data.sunriseMin)
-            .putInt("sunsetMin", data.sunsetMin)
-            .putLong("updatedAt", data.updatedAt)
-            .apply()
-    }
-
-    fun load(ctx: Context): Data? {
-        val p = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val headline = p.getString("headline", null) ?: return null
+    internal fun load(ctx: Context, now: Long): Data? {
+        val prefs = ForecastStore.preferences(ctx)
+        val city = ForecastStore.city(prefs)
+        val target = ForecastTarget.widget(prefs, now)
+        val stored = ForecastStore.latest(prefs, city, now, target) ?: return null
+        val local = Instant.ofEpochMilli(now).atZone(tokyo)
+        val (date, hours) = target
+        val base = if (date == local.toLocalDate()) "昨日" else "前日"
+        val previous = if (stored.source == ForecastSource.BACKUP) {
+            ForecastStore.previousDay(prefs, city, local.toLocalDate(), now)
+        } else null
+        val forecast = if (previous != null && stored.forecast.day(previous.date) == null) {
+            Forecast(stored.forecast.days + previous)
+        } else stored.forecast
+        val advice = outingAdvice(forecast, date, hours, prefs.getInt("feel", 0), base)
+        if (advice.hours.isEmpty()) return null
+        val sky = stored.forecast.day(local.toLocalDate().toString())
+        val temperatures = advice.hours.map { it.apparent }.filter { it.isFinite() }
+        fun minutes(iso: String?, fallback: Int): Int =
+            iso?.substringAfter("T", "")?.take(5)?.let { runCatching {
+                java.time.LocalTime.parse(it).toSecondOfDay() / 60
+            }.getOrNull() } ?: fallback
         return Data(
-            city = p.getString("city", "") ?: "",
-            headline = headline,
-            clothing = p.getString("clothing", "") ?: "",
-            umbrella = p.getString("umbrella", "") ?: "",
-            sunscreen = p.getString("sunscreen", "") ?: "",
-            rank = p.getInt("rank", 3),
-            umbrellaLevel = p.getString("umbLevel", "NONE") ?: "NONE",
-            uvMax = p.getFloat("uvMax", 0f).toDouble(),
-            snow = p.getBoolean("snow", false),
-            daytimeFeelAvg = if (p.getBoolean("feelHas", false)) {
-                p.getFloat("feelAvg", 0f).toDouble()
-            } else {
-                null
-            },
-            daytimeHumidityAvg = if (p.getBoolean("humHas", false)) {
-                p.getFloat("humAvg", 0f).toDouble()
-            } else {
-                null
-            },
-            accentDark = p.getInt("accentDark", Color.rgb(0x7C, 0xC7, 0xF0)),
-            weatherCode = p.getInt("weatherCode", -1),
-            sunriseMin = p.getInt("sunriseMin", 360),
-            sunsetMin = p.getInt("sunsetMin", 1080),
-            updatedAt = p.getLong("updatedAt", 0L)
+            city = city.name, outingDate = date,
+            headline = advice.conclusion.substringBefore("。") + "。",
+            clothing = advice.clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "／") ?: "予報不足",
+            umbrella = advice.umbrella?.title ?: "予報不足",
+            sunscreen = advice.sunscreen?.title?.removePrefix("日焼け止めは")
+                ?.removePrefix("日焼け止め")?.replace(" ＋ ", "＋") ?: "予報不足",
+            figure = advice.personSpec(),
+            compactAnswers = listOf(
+                "服　" + (advice.clothing?.let { listOf("半袖Tシャツ", "半袖・薄手の長袖", "長袖＋羽織り", "薄手ニット＋上着",
+                    "ニット＋コート", "冬コート＋マフラー", "ダウン＋防寒小物")[it.rank] } ?: "予報不足"),
+                "傘　" + when (advice.umbrella?.level) {
+                    Rules.UmbrellaLevel.NEED -> "持っていく"
+                    Rules.UmbrellaLevel.FOLDING -> "折りたたみ"
+                    Rules.UmbrellaLevel.NONE -> "不要"
+                    null -> "予報不足"
+                },
+                "日焼け止め　" + (advice.sunscreen?.title?.removePrefix("日焼け止めは")?.removePrefix("日焼け止め")
+                    ?.substringBefore(" ＋ ") ?: "予報不足")
+            ).joinToString("\n"),
+            accentDark = accentByRank[Rules.baseRank(temperatures.average())],
+            weatherCode = sky?.hour(local.hour)?.weatherCode ?: -1,
+            sunriseMin = minutes(sky?.sunrise, 360), sunsetMin = minutes(sky?.sunset, 1080),
+            updatedAt = stored.fetchedAt
         )
     }
+
 }
 
 /** The four widget faces (v0.1.38): day phase x wet group. */
@@ -130,10 +101,30 @@ enum class WidgetFace { DAY, DAY_WET, NIGHT, NIGHT_WET }
 
 class TenkiWidgetProvider : AppWidgetProvider() {
 
+    override fun onEnabled(context: Context) {
+        WidgetRefreshWorker.schedule(context)
+        WidgetRefreshWorker.refresh(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetRefreshWorker.cancel(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle
+    ) {
+        renderAll(context, manager, intArrayOf(id))
+    }
+
     override fun onUpdate(
         context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray
     ) {
-        for (id in appWidgetIds) updateOne(context, appWidgetManager, id)
+        // Also enroll widgets already placed before the scheduling feature was installed.
+        WidgetRefreshWorker.schedule(context)
+        val snapshot = renderAll(context, appWidgetManager, appWidgetIds)
+        if (snapshot == null || System.currentTimeMillis() - snapshot.updatedAt >= ForecastStore.REFRESH_MS) {
+            WidgetRefreshWorker.refresh(context)
+        }
     }
 
     companion object {
@@ -150,7 +141,15 @@ class TenkiWidgetProvider : AppWidgetProvider() {
             val ids = mgr.getAppWidgetIds(
                 ComponentName(context, TenkiWidgetProvider::class.java)
             )
-            for (id in ids) updateOne(context, mgr, id)
+            renderAll(context, mgr, ids)
+        }
+
+        @Synchronized
+        private fun renderAll(context: Context, mgr: AppWidgetManager, ids: IntArray): WidgetSnapshot.Data? {
+            if (ids.isEmpty()) return null
+            val data = WidgetSnapshot.load(context, System.currentTimeMillis())
+            for (id in ids) updateOne(context, mgr, id, data)
+            return data
         }
 
         /**
@@ -184,36 +183,34 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 cal.get(java.util.Calendar.MINUTE)
         }
 
-        private fun updateOne(context: Context, mgr: AppWidgetManager, id: Int) {
+        private fun updateOne(context: Context, mgr: AppWidgetManager, id: Int, data: WidgetSnapshot.Data?) {
             val views = RemoteViews(context.packageName, R.layout.widget_tenki)
-            val data = WidgetSnapshot.load(context)
             if (data == null) {
-                views.setTextViewText(R.id.widget_city, "")
-                views.setTextViewText(R.id.widget_headline, "アプリを開いて天気を確認")
-                views.setTextViewText(R.id.widget_answers, "")
+                val prefs = ForecastStore.preferences(context)
+                val local = java.time.ZonedDateTime.now(WidgetSnapshot.tokyo)
+                val date = prefs.outingHours().activeDate(local.toLocalDate(), local.toLocalTime())
+                val label = DateTimeFormatter.ofPattern("M/d", Locale.JAPAN).format(date)
+                views.setTextViewText(R.id.widget_city, "${ForecastStore.city(prefs).name}　${label}の外出")
+                views.setViewVisibility(R.id.widget_headline, View.VISIBLE)
+                views.setTextViewText(R.id.widget_headline, "外出の予報を取得できていません")
+                views.setTextViewText(R.id.widget_answers, "タップして天気を確認")
                 views.setTextViewText(R.id.widget_updated, "")
                 views.setTextColor(R.id.widget_headline, WIDGET_INK)
-                // A neutral person (rank 3, nothing in hand) keeps the
-                // placeholder from looking broken.
-                views.setImageViewBitmap(
-                    R.id.widget_person,
-                    personBitmap(context, PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
-                )
+                views.setViewVisibility(R.id.widget_person, android.view.View.GONE)
             } else {
-                val level = runCatching {
-                    Rules.UmbrellaLevel.valueOf(data.umbrellaLevel)
-                }.getOrDefault(Rules.UmbrellaLevel.NONE)
-                val spec = PersonFigure.spec(
-                    data.rank, level, data.uvMax,
-                    snow = data.snow,
-                    daytimeFeelAvg = data.daytimeFeelAvg,
-                    daytimeHumidityAvg = data.daytimeHumidityAvg
-                )
                 // v0.1.38: the face follows the snapshot's sky, and
                 // every text color is set explicitly per face (the
                 // layout XML carries the night face's colors as its
                 // defaults). All four faces were contrast-scanned
                 // per zone (docs/FEATURE_v0.1.38.md).
+                val options = mgr.getAppWidgetOptions(id)
+                val landscape = context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+                    else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
+                    else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+                val scale = context.resources.configuration.fontScale
+                val compact = (width > 0 && width < 250 * scale) || (height > 0 && height < 154 * scale)
                 val face = faceFor(data, nowMinutesTokyo())
                 val dayFace = face == WidgetFace.DAY || face == WidgetFace.DAY_WET
                 views.setInt(
@@ -237,7 +234,9 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     R.id.widget_updated,
                     if (dayFace) WIDGET_SUB_DAY else WIDGET_UPDATED_NIGHT
                 )
-                views.setTextViewText(R.id.widget_city, data.city)
+                val dateText = DateTimeFormatter.ofPattern("M/d", Locale.JAPAN).format(data.outingDate)
+                views.setTextViewText(R.id.widget_city, "${data.city}　${dateText}の外出")
+                views.setViewVisibility(R.id.widget_headline, if (compact) View.GONE else View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, data.headline)
                 // The day's color headlines only the night faces:
                 // its light variants top out at 4.04:1 on the day
@@ -249,12 +248,14 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 )
                 views.setTextViewText(
                     R.id.widget_answers,
-                    "服装：${data.clothing}\n傘：${data.umbrella}\n日焼け止め：${data.sunscreen}"
+                    if (compact) data.compactAnswers else "服装：${data.clothing}\n傘：${data.umbrella}\n日焼け止め：${data.sunscreen}"
                 )
-                val time = SimpleDateFormat("H:mm", Locale.JAPAN)
-                    .format(Date(data.updatedAt))
-                views.setTextViewText(R.id.widget_updated, "$time 更新")
-                views.setImageViewBitmap(R.id.widget_person, personBitmap(context, spec))
+                val time = DateTimeFormatter.ofPattern("M/d H:mm", Locale.JAPAN)
+                    .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(data.updatedAt))
+                views.setTextViewText(R.id.widget_updated, "$time 取得")
+                views.setViewVisibility(R.id.widget_person,
+                    if (!compact && data.figure != null) View.VISIBLE else View.GONE)
+                if (!compact) data.figure?.let { views.setImageViewBitmap(R.id.widget_person, personBitmap(context, it)) }
             }
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

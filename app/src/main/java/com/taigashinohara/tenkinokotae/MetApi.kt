@@ -130,7 +130,7 @@ object MetApi {
                 weatherCode = symbolToWeatherCode(symbol),
                 pressure = det.optDouble("air_pressure_at_sea_level", Double.NaN),
                 wind = wind,
-                humidity = if (humidity.isFinite()) humidity.toInt() else 50,
+                humidity = if (humidity.isFinite()) humidity.toInt() else -1,
                 uv = det.optDouble("ultraviolet_index_clear_sky", Double.NaN)
             )
             hoursByDate.getOrPut(zdt.toLocalDate().toString()) { mutableListOf() }.add(entry)

@@ -25,6 +25,12 @@ import org.robolectric.shadows.ShadowAlertDialog
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w320dp-h640dp-xhdpi")
 class DressUpTest {
+    @org.junit.Before fun initializeWidgetScheduler() {
+        androidx.startup.AppInitializer.getInstance(app)
+            .initializeComponent(androidx.work.WorkManagerInitializer::class.java)
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication()
 
     @Test fun eachSlotCanFollowTheWeatherIndependently() {
@@ -135,14 +141,19 @@ class DressUpTest {
     }
 
     @Test fun widgetUsesSavedHairOnAHatlessDay() {
-        WidgetSnapshot.save(app, WidgetSnapshot.Data(
-            city = "大阪", headline = "晴れ", clothing = "シャツ", umbrella = "不要", sunscreen = "不要",
-            rank = 1, umbrellaLevel = Rules.UmbrellaLevel.NONE.name, uvMax = 1.0, accentDark = 0, updatedAt = 0L
-        ))
+        val now = System.currentTimeMillis()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
+        val body = ScreenshotSupport.weatherCacheJson(
+            code = 0, prob = 0, prec = 0.0, base = 24.0, amp = 0.0, uvPeak = 1.0,
+            dailyMax = List(3) { 24.0 }, dailyMin = List(3) { 24.0 }, dailyUv = List(3) { 1.0 }
+        )
+        ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
+            ScreenshotSupport.onDate(body, today), now, now)
         val manager = AppWidgetManager.getInstance(app)
         val widget = shadowOf(manager)
         val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
-        val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 1.0)
+        val base = WidgetSnapshot.load(app, now)!!.figure!!
+        assertEquals(PersonHead.NONE, base.visibleHead)
         for (hair in DressHair.entries) {
             DressUp(hair = hair).save(app)
             TenkiWidgetProvider.requestUpdate(app)
