@@ -299,7 +299,7 @@ object Rules {
             else -> if (lowLevel >= 1) "気圧は${state}" else ""
         }
         val timing = if (dropLevel >= 0) {
-            "${dropEndHour - 6}〜${dropEndHour}時に低下"
+            "${forecastHour(dropEndHour - 6).removeSuffix("時")}〜${forecastHour(dropEndHour)}に低下"
         } else ""
         val isVisible = visible && level >= 0
         val note = when {
@@ -457,3 +457,5 @@ object Rules {
     fun gapNote(day: DayForecast): String? =
         if (dayNightGap(day) >= 7.0) "夜は冷える。羽織りを足して" else null
 }
+
+internal fun forecastHour(hour: Int): String = if (hour >= 24) "翌${hour % 24}時" else "${hour}時"
