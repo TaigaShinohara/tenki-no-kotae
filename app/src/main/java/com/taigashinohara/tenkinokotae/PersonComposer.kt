@@ -17,7 +17,7 @@ object PersonComposer {
     internal fun headroom(spec: PersonSpec): Float = when {
         spec.held == PersonHeld.OPEN || spec.held == PersonHeld.PARASOL -> 158f
         spec.visibleHead != PersonHead.NONE -> 55f
-        else -> 0f
+        else -> maxOf(0f, -spec.visibleHair.top)
     }
 
     fun draw(canvas: Canvas, ctx: Context, spec: PersonSpec, left: Float, top: Float, width: Float, height: Float) {
@@ -28,14 +28,19 @@ object PersonComposer {
             PersonHeld.UCHIWA -> 316f
             else -> 235f
         }
-        val scale = minOf(width / (2 * halfWidth + 12), height / (HEIGHT + above + 12))
+        fun bitmap(id: Int) = synchronized(bitmaps) {
+            bitmaps.getOrPut(id) { BitmapFactory.decodeResource(ctx.resources, id) }
+        }
+        val hair = spec.visibleHair
+        val bareHead = if (hair == DressHair.ORIGINAL) null else bitmap(hair.art)
+        val xMin = minOf(-halfWidth, hair.left)
+        val xMax = maxOf(halfWidth, hair.left + (bareHead?.width ?: 0))
+        val scale = minOf(width / (xMax - xMin + 12), height / (HEIGHT + above + 12))
         val save = canvas.save()
-        canvas.translate(left + width / 2, top + height / 2 + (above - HEIGHT) * scale / 2)
+        canvas.translate(left + width / 2 - (xMin + xMax) * scale / 2, top + height / 2 + (above - HEIGHT) * scale / 2)
         canvas.scale(scale, scale)
         try {
-            Figure(canvas, spec) { id ->
-                synchronized(bitmaps) { bitmaps.getOrPut(id) { BitmapFactory.decodeResource(ctx.resources, id) } }
-            }.draw()
+            Figure(canvas, spec, bareHead, ::bitmap).draw()
         } finally {
             canvas.restoreToCount(save)
         }
@@ -80,7 +85,12 @@ private enum class Cut(val sleeve: Int, val seam: Float, val hem: Float, val fla
     RAIN(0xff243b78.toInt(), 98f, 638f, 3f)
 }
 
-private class Figure(private val canvas: Canvas, private val spec: PersonSpec, private val bitmap: (Int) -> Bitmap) {
+private class Figure(
+    private val canvas: Canvas,
+    private val spec: PersonSpec,
+    private val bareHead: Bitmap?,
+    private val bitmap: (Int) -> Bitmap
+) {
     private val rain = spec.wearsRaincoat
     private val cut = if (rain) Cut.RAIN else when (spec.garment) {
         PersonGarment.TEE_SHORTS -> Cut.TEE
@@ -102,6 +112,19 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
 
     fun draw() {
         if (umbrella) umbrella()
+        if (bareHead != null) {
+            val hair = spec.visibleHair
+            image(bareHead, hair.left, hair.top, bareHead.width.toFloat(), bareHead.height.toFloat())
+            if (spec.sweat) {
+                // A short drop on the temple remains visible on all four silhouettes.
+                fill(path {
+                    moveTo(-68f, 155f)
+                    cubicTo(-73f, 164f, -84f, 177f, -75f, 183f)
+                    cubicTo(-59f, 191f, -67f, 167f, -68f, 155f)
+                    close()
+                }, 0xff7fc8de.toInt(), 2f)
+            }
+        }
         val source = bitmap(if (spec.raincoat) R.drawable.outfit_raincoat else PersonFigure.art(spec.garment).resource)
         if (spec.top != DressTop.AUTO) {
             dressBody(source)
@@ -167,7 +190,15 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
         canvas.drawBitmap(img, src, RectF(x, y, x + w, y + h), paint)
     }
 
-    private fun portrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
+    private fun originalPortrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
+
+    private fun portrait(img: Bitmap) {
+        if (bareHead == null) originalPortrait(img) else saved {
+            // All body portraits meet the bare head at the same neck line.
+            canvas.clipRect(-img.width / 2f, 316f, img.width / 2f, 1024f)
+            originalPortrait(img)
+        }
+    }
 
     private fun dressBody(source: Bitmap) {
         val summer = cut == Cut.TEE
@@ -249,7 +280,7 @@ private class Figure(private val canvas: Canvas, private val spec: PersonSpec, p
             portrait(bitmap(R.drawable.person_rank1))
             if (down) {
                 canvas.clipRect(-44f, 251f, 44f, 286f)
-                portrait(source)
+                originalPortrait(source)
             }
         }
         fill(path {

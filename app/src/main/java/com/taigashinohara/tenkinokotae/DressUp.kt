@@ -28,9 +28,22 @@ enum class DressScarf(val label: String, val art: Int = 0) {
     MUSTARD("からしの玉編み", R.drawable.scarf_mustard)
 }
 
-internal data class DressUp(val top: DressTop = DressTop.AUTO, val scarf: DressScarf = DressScarf.AUTO) {
+/** Position of each bare head in the original portrait, relative to the nose. */
+enum class DressHair(val label: String, val art: Int = 0, val left: Float = 0f, val top: Float = 0f) {
+    ORIGINAL("いつもの髪型"),
+    CUMULUS("入道雲リーゼント", R.drawable.hair_cumulus, -196f, -6f),
+    RAINDROP("雨だれボブ", R.drawable.hair_raindrop, -152f, 11f),
+    CYCLONE("台風の目", R.drawable.hair_cyclone, -232f, -3f),
+    GALE("風速30メートル", R.drawable.hair_gale, -138f, 21f)
+}
+
+internal data class DressUp(
+    val top: DressTop = DressTop.AUTO,
+    val scarf: DressScarf = DressScarf.AUTO,
+    val hair: DressHair = DressHair.ORIGINAL
+) {
     fun wear(weather: PersonSpec): PersonSpec = weather.copy(
-        top = top, scarf = scarf,
+        top = top, scarf = scarf, hair = hair,
         neck = when (scarf) {
             DressScarf.AUTO -> weather.neck
             DressScarf.NONE -> PersonNeck.NONE
@@ -39,7 +52,8 @@ internal data class DressUp(val top: DressTop = DressTop.AUTO, val scarf: DressS
     )
 
     fun save(context: Context) {
-        preferences(context).edit().putString("top", top.name).putString("scarf", scarf.name).apply()
+        preferences(context).edit().putString("top", top.name).putString("scarf", scarf.name)
+            .putString("hair", hair.name).apply()
     }
 
     companion object {
@@ -49,7 +63,8 @@ internal data class DressUp(val top: DressTop = DressTop.AUTO, val scarf: DressS
             val saved = preferences(context).all
             return DressUp(
                 DressTop.entries.find { it.name == saved["top"] } ?: DressTop.AUTO,
-                DressScarf.entries.find { it.name == saved["scarf"] } ?: DressScarf.AUTO
+                DressScarf.entries.find { it.name == saved["scarf"] } ?: DressScarf.AUTO,
+                DressHair.entries.find { it.name == saved["hair"] } ?: DressHair.ORIGINAL
             )
         }
     }
@@ -62,12 +77,20 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), 0, dp(20), dp(8))
     }
-    val preview = PersonView(context, selection.wear(weather))
+    fun previewSpec(outfit: DressUp): PersonSpec {
+        val dressed = outfit.wear(weather)
+        if (outfit.hair == DressHair.ORIGINAL) return dressed
+        return dressed.copy(
+            head = PersonHead.NONE, hat = false, raincoat = false, mask = false, sunglasses = false,
+            held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE
+        )
+    }
+    val preview = PersonView(context, previewSpec(selection))
     col.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(182)))
     fun choose(new: DressUp) {
         if (selection == new) return
         selection = new
-        preview.spec = new.wear(weather)
+        preview.spec = previewSpec(new)
         new.save(context)
         TenkiWidgetProvider.requestUpdate(context)
     }
@@ -97,6 +120,15 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
     }
     picker("マフラー", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {
         choose(selection.copy(scarf = DressScarf.entries[it]))
+    }
+    picker("髪型（帽子なし）", DressHair.entries.map { it.label }, selection.hair.ordinal) {
+        choose(selection.copy(hair = DressHair.entries[it]))
+    }
+    if (weather.head != PersonHead.NONE || weather.wearsRaincoat) {
+        col.addView(TextView(context).apply {
+            text = "ホームでは、帽子やフードをかぶっていないときに選んだ髪型が見えます。"
+            setPadding(dp(4), dp(4), dp(4), 0)
+        })
     }
     AlertDialog.Builder(context).setTitle("着せ替え")
         .setView(ScrollView(context).apply { addView(col) })
