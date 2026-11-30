@@ -335,6 +335,9 @@ object WeatherApi {
         registerConnection: (HttpURLConnection) -> Unit = {}
     ): String {
         val tz = URLEncoder.encode("Asia/Tokyo", "UTF-8")
+        // forecast_days=7 (v0.1.47): the detail screen's daily list
+        // shows a week ahead; before v0.1.47 three days sufficed
+        // because nothing looked past tomorrow.
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${city.lat}&longitude=${city.lon}" +
             "&hourly=temperature_2m,apparent_temperature,precipitation_probability," +
@@ -342,7 +345,7 @@ object WeatherApi {
             "relative_humidity_2m,uv_index" +
             "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max," +
             "uv_index_max,sunrise,sunset" +
-            "&past_days=1&forecast_days=3&wind_speed_unit=ms&timezone=$tz"
+            "&past_days=1&forecast_days=7&wind_speed_unit=ms&timezone=$tz""
         return fetchWithBudget(
             budgetMs = 35_000L, maxAttempts = 3,
             isCancelled = isCancelled, registerConnection = registerConnection
