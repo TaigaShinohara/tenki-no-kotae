@@ -345,7 +345,7 @@ object WeatherApi {
             "relative_humidity_2m,uv_index" +
             "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max," +
             "uv_index_max,sunrise,sunset" +
-            "&past_days=1&forecast_days=7&wind_speed_unit=ms&timezone=$tz""
+            "&past_days=1&forecast_days=7&wind_speed_unit=ms&timezone=$tz"
         return fetchWithBudget(
             budgetMs = 35_000L, maxAttempts = 3,
             isCancelled = isCancelled, registerConnection = registerConnection
