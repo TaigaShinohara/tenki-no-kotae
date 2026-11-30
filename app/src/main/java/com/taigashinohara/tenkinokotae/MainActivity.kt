@@ -283,6 +283,29 @@ import kotlin.math.roundToInt
  *   stack's last small line sank behind the tab bar — it now
  *   counts rendered lines, and the header / small-line terms grow
  *   with the font scale like the card terms do.
+ * - v0.1.46 (the day-before difference and the pressure become the
+ *   two biggest texts, docs/FEATURE_v0.1.46.md): the user's word —
+ *   「まずは昨日より暑いか寒いか。気圧は高いか低いか。を一番大きな
+ *   テキスト表示してほしい」 — with an approved mock. The home
+ *   hierarchy is rebuilt around two headlines: an intro line
+ *   (「昨日より」) over the day-before difference at up to 62sp
+ *   (Rules.diffHeadline splits diffWord's phrase into intro + big
+ *   word; on days with no yesterday the intro is 「${dispWord}は」
+ *   and the big word is Rules.feelWord), then the pressure as
+ *   「気圧 低め／高め／安定」 at up to 46sp (PressureAdvice
+ *   .headline) with its 体調のひとこと kept as the small line
+ *   under it. The v0.1.44 sentence-form pressure advice line
+ *   leaves the home (its full text stays on Detail); the pressure
+ *   card retires into the headline, and the bottom row is the
+ *   mock's three cards — clothing (icon + title, moved out of the
+ *   old headline), umbrella, sunscreen. Both headlines are fitted
+ *   by the same measurement discipline as the cards (fitHeadline),
+ *   and the card line counts are now taken from a real layout
+ *   (renderedLines: StaticLayout with the views' own break
+ *   strategy, phrase word style and Japanese locale — the raw
+ *   width count underpaid the sunscreen answer's phrase-broken
+ *   third line and the note-day stack overflowed by ~18dp,
+ *   measured in the v0.1.46 diagnostics).
  * Logic (Rules / WeatherApi / MetApi) is untouched by the design pass.
  */
 class MainActivity : Activity() {
