@@ -29,7 +29,9 @@ data class OutingAdvice(
     val finished: Boolean,
     val decisionWindow: String,
     val returnHourLabel: String,
-    val comparisonPhrase: String?
+    val comparisonPhrase: String?,
+    /** 前日比の数値（外出窓の同一時刻同士の平均差）。比べる時刻が無い日は null。[comparisonPhrase] と同じ材料。 */
+    val comparisonDiff: Double?
 )
 
 internal fun Forecast.trip(date: LocalDate, hours: OutingHours): Map<Int, HourEntry> {
@@ -95,7 +97,8 @@ fun outingAdvice(
         val previousTemperature = previous[offset]?.apparent ?: return@mapNotNull null
         (temperature - previousTemperature).takeIf(Double::isFinite)
     }
-    val comparisonPhrase = if (matchedDiffs.isEmpty()) null else Rules.diffWord(matchedDiffs.average(), base).phrase
+    val comparisonDiff = if (matchedDiffs.isEmpty()) null else matchedDiffs.average()
+    val comparisonPhrase = comparisonDiff?.let { Rules.diffWord(it, base).phrase }
     val umbrella = trip.umbrellaFor(decisionHours, currentOffset)
     val uvs = decisionEntries.map { it.uv }.filter(Double::isFinite)
     val uvMax = uvs.maxOrNull()?.takeIf { uvs.size == expected || it >= 3.0 }
@@ -146,6 +149,7 @@ fun outingAdvice(
         uvMax = uvMax, layerNote = layerNote, returnContrast = returnContrast, coverageNote = coverageNote,
         hours = trip.values.toList(), decisionEntries = decisionEntries,
         clothingPartial = clothing != null && clothingIncomplete, remainingTrip = currentOffset != null,
-        finished = finished, decisionWindow = decisionWindow, returnHourLabel = returnHour, comparisonPhrase = comparisonPhrase
+        finished = finished, decisionWindow = decisionWindow, returnHourLabel = returnHour,
+        comparisonPhrase = comparisonPhrase, comparisonDiff = comparisonDiff
     )
 }

@@ -205,6 +205,8 @@ class OutingAdviceTest {
         val partial = day(times = 17..22) { it.copy(apparent = it.hour.toDouble()) }
         val advice = outingAdvice(Forecast(listOf(previous, partial)), date, base = "今日")
         assertEquals("今日とほぼ同じ体感", advice.comparisonPhrase)
+        // v0.1.46: the headline reads the same comparison as a number.
+        assertEquals(0.0, advice.comparisonDiff!!, 0.001)
         assertNotNull(advice.coverageNote)
     }
 
@@ -282,6 +284,7 @@ class OutingAdviceTest {
         assertTrue(onlyEarlier.decisionEntries.isEmpty())
         assertNull(onlyEarlier.clothing)
         assertNull(onlyEarlier.comparisonPhrase)
+        assertNull(onlyEarlier.comparisonDiff)
         assertEquals("帰宅までの予報がまだありません", onlyEarlier.coverageNote)
         val onlyRemaining = outingAdvice(Forecast(listOf(day(times = 20..22))), date, now = now)
         assertNotNull(onlyRemaining.clothing)
