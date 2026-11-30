@@ -306,6 +306,18 @@ import kotlin.math.roundToInt
  *   width count underpaid the sunscreen answer's phrase-broken
  *   third line and the note-day stack overflowed by ~18dp,
  *   measured in the v0.1.46 diagnostics).
+ * - v0.1.47 (the detail screen grows an ordinary weather face,
+ *   docs/FEATURE_v0.1.47.md): the user's word — the numbers screen
+ *   should feel like a normal weather app, with icons and hourly
+ *   information; as it stood it was hard to read. Detail now leads
+ *   with an hourly strip from now (time / weather icon / temp /
+ *   precipitation per hour, through tomorrow), a daily list (one
+ *   row per day the fetch holds — the primary fetch grew to
+ *   forecast_days=7), the precipitation chart as its own card and
+ *   the pressure card; this app's own reading (outing feel, the
+ *   full numeric table) folds into くわしく underneath. The sky
+ *   and glass are unchanged; the new weather icons join Icons.kt
+ *   in the same line style, mapped from the shared SkyGroup table.
  * Logic (Rules / WeatherApi / MetApi) is untouched by the design pass.
  */
 class MainActivity : Activity() {
@@ -2785,7 +2797,223 @@ class MainActivity : Activity() {
         return b
     }
 
-    /** Show the selected outing, the daily charts and an expandable hourly forecast. */
+    /** A forecast block's title row: small icon + bold sub label (the pressure card's head pattern). */
+    private fun cardTitle(card: LinearLayout, icon: IconKind, text: String) {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iv = IconView(this, icon, sub)
+        iv.contentDescription = text
+        head.addView(iv, LinearLayout.LayoutParams(dp(18), dp(18)))
+        head.addView(TextView(this).apply {
+            this.text = text; textSize = 13f
+            setTypeface(null, Typeface.BOLD); setTextColor(sub)
+            setPadding(dp(6), 0, 0, 0)
+        })
+        card.addView(head)
+    }
+
+    /** Hours from the current hour through the end of tomorrow, for the detail strip. */
+    private fun upcomingHours(f: Forecast): List<Pair<DayForecast, HourEntry>> {
+        val todayDate = todayTokyo()
+        val nowH = nowHourTokyo()
+        val out = mutableListOf<Pair<DayForecast, HourEntry>>()
+        f.day(todayDate.toString())?.let { d ->
+            d.hours.filter { it.hour >= nowH }.sortedBy { it.hour }.forEach { out.add(d to it) }
+        }
+        f.day(todayDate.plusDays(1).toString())?.let { d ->
+            d.hours.sortedBy { it.hour }.forEach { out.add(d to it) }
+        }
+        return out.take(36)
+    }
+
+    /** Days from today forward that the forecast actually holds — never padded with days we do not have. */
+    private fun upcomingDays(f: Forecast): List<DayForecast> {
+        val from = todayTokyo().toString()
+        return f.days.filter { it.date >= from }.sortedBy { it.date }.take(10)
+    }
+
+    /** Whether an hour of [day] falls between its sunrise and sunset (the backup source has neither: fixed daylight hours). */
+    private fun isDaytime(day: DayForecast, hour: Int): Boolean {
+        val rise = minutesOf(day.sunrise, -1)
+        val set = minutesOf(day.sunset, -1)
+        if (rise < 0 || set < 0) return hour in 6..17
+        val m = hour * 60
+        return m >= rise && m < set
+    }
+
+    /**
+     * The hourly strip (v0.1.47): one column per hour — time, weather
+     * icon, temperature, precipitation — in a horizontal scroller.
+     * The shape every weather app teaches its users to read; the
+     * numbers behind it are the same hours the folded table lists
+     * in full.
+     */
+    private fun hourlyStrip(entries: List<Pair<DayForecast, HourEntry>>): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        entries.forEachIndexed { i, (day, e) ->
+            row.addView(hourCell(day, e, now = i == 0))
+        }
+        return android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+    }
+
+    private fun hourCell(day: DayForecast, e: HourEntry, now: Boolean): LinearLayout {
+        val timeLabel = if (now) "現在" else "${e.hour}時"
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        cell.addView(TextView(this).apply {
+            text = timeLabel; textSize = 13f; setTextColor(sub)
+            gravity = Gravity.CENTER
+        })
+        val iv = IconView(this, weatherIconForCode(e.weatherCode, isDaytime(day, e.hour)), ink)
+        iv.contentDescription = weatherWordForCode(e.weatherCode)
+        cell.addView(iv, LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+            topMargin = dp(6); bottomMargin = dp(6)
+        })
+        cell.addView(TextView(this).apply {
+            text = if (e.temp.isFinite()) "${Math.round(e.temp)}°" else "—"
+            textSize = 16f; setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        cell.addView(TextView(this).apply {
+            text = precipCellText(e)
+            textSize = 12f; setTextColor(sub)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
+        })
+        cell.layoutParams = LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)
+        cell.isFocusable = true
+        cell.contentDescription = buildString {
+            append(timeLabel)
+            append("、").append(weatherWordForCode(e.weatherCode))
+            if (e.temp.isFinite()) append("、気温").append(fmt(e.temp)).append("度")
+            append("、降水").append(precipDescription(e))
+        }
+        for (i in 0 until cell.childCount) {
+            cell.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        return cell
+    }
+
+    /**
+     * A strip cell's precipitation: probability first (the primary
+     * source's shape). The backup source carries amounts only, so a
+     * wet hour falls back to its amount and a dry one to "—" —
+     * never an invented percentage.
+     */
+    private fun precipCellText(e: HourEntry): String {
+        e.precipProb?.takeIf { it in 0..100 }?.let { return "$it%" }
+        val p = e.precip
+        return when {
+            !p.isFinite() -> "—"
+            p <= 0.0 -> "—"
+            p < 0.1 -> "0.1未満"
+            else -> "${fmt(p)}mm"
+        }
+    }
+
+    private fun precipDescription(e: HourEntry): String {
+        e.precipProb?.takeIf { it in 0..100 }?.let { return "確率$it%" }
+        val p = e.precip
+        return when {
+            !p.isFinite() -> "は未取得"
+            p <= 0.0 -> "なし"
+            p < 0.1 -> "量0.1ミリ未満"
+            else -> "量${fmt(p)}ミリ"
+        }
+    }
+
+    /** A day's representative weather code: the hour nearest midday, its most typical face. */
+    private fun dayWeatherCode(day: DayForecast): Int? =
+        day.hours.minByOrNull { kotlin.math.abs(it.hour - 12) }?.weatherCode
+
+    /** One row of the daily list: day word + date, weather icon, precipitation, high / low. */
+    private fun dailyRow(day: DayForecast): LinearLayout {
+        val label = Rules.dateLabel(day.date) // "11/25（水）"
+        val datePart = label.substringBefore('（')
+        val dowPart = label.substringAfter('（', "").removeSuffix("）")
+        val word = when (day.date) {
+            todayTokyo().toString() -> "今日"
+            todayTokyo().plusDays(1).toString() -> "明日"
+            else -> dowPart
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(TextView(this).apply {
+            text = word; textSize = 15f; setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+        })
+        left.addView(TextView(this).apply {
+            text = datePart; textSize = 12f; setTextColor(sub)
+        })
+        row.addView(left, LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT))
+        val code = dayWeatherCode(day)
+        if (code != null) {
+            val iv = IconView(this, weatherIconForCode(code, daytime = true), ink)
+            iv.contentDescription = weatherWordForCode(code)
+            row.addView(iv, LinearLayout.LayoutParams(dp(26), dp(26)))
+        } else {
+            row.addView(View(this), LinearLayout.LayoutParams(dp(26), dp(26)))
+        }
+        val prob = day.hours.mapNotNull { it.precipProb }.maxOrNull()
+        row.addView(TextView(this).apply {
+            text = prob?.let { "$it%" } ?: "—"
+            textSize = 14f; setTextColor(sub)
+            gravity = Gravity.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val temps = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        temps.addView(TextView(this).apply {
+            text = if (day.tempMax.isFinite()) "${Math.round(day.tempMax)}°" else "—"
+            textSize = 16f; setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+        })
+        temps.addView(TextView(this).apply {
+            text = " / "; textSize = 14f; setTextColor(sub)
+        })
+        temps.addView(TextView(this).apply {
+            text = if (day.tempMin.isFinite()) "${Math.round(day.tempMin)}°" else "—"
+            textSize = 15f; setTextColor(sub)
+        })
+        row.addView(temps, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(12)
+        })
+        row.isFocusable = true
+        row.contentDescription = buildString {
+            append(label)
+            if (code != null) append("、").append(weatherWordForCode(code))
+            append("、降水確率").append(prob?.let { "$it%" } ?: "未取得")
+            append("、最高").append(if (day.tempMax.isFinite()) "${fmt(day.tempMax)}度" else "未取得")
+            append("、最低").append(if (day.tempMin.isFinite()) "${fmt(day.tempMin)}度" else "未取得")
+        }
+        for (i in 0 until row.childCount) {
+            row.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        return row
+    }
+
+    /**
+     * Show the detail screen (v0.1.47): the ordinary weather face
+     * first (hourly strip, daily list, precipitation chart, pressure),
+     * then this app's own reading of the day in the くわしく fold.
+     */
     private fun showDetail(f: Forecast) {
         val days = dates(f)
         val outing = prefs.outingHours()
@@ -2804,8 +3032,31 @@ class MainActivity : Activity() {
         val pres = Rules.pressure(today, sensitivity())
         val sortedHours = today.hours.sortedBy { it.hour }
 
-        // ---- 要点カード: hero figures + the day's shape ----
-        val heroCard = glassCard(16)
+        // ---- 1時間ごとの予報 (v0.1.47): the ordinary weather face —
+        // a strip of hour cells from now through tomorrow ----
+        val stripHours = upcomingHours(f)
+        if (stripHours.isNotEmpty()) {
+            val stripCard = glassCard(16)
+            cardTitle(stripCard, IconKind.CLOCK, "1時間ごとの予報")
+            stripCard.addView(hourlyStrip(stripHours))
+            col.addView(stripCard)
+        }
+
+        // ---- 日ごとの予報 (v0.1.47): one row per day the data
+        // actually holds — never padded with days we do not have ----
+        val dailyDays = upcomingDays(f)
+        if (dailyDays.isNotEmpty()) {
+            val dailyCard = glassCard(12)
+            cardTitle(dailyCard, IconKind.CALENDAR, "${dailyDays.size}日間の予報")
+            for (day in dailyDays) dailyCard.addView(dailyRow(day))
+            col.addView(dailyCard)
+        }
+
+        // ---- 要点 (hero): the outing's feel + the day's extremes.
+        // Since v0.1.47 it lives in the くわしく fold under the
+        // ordinary blocks; the chart that shared this card moved to
+        // the 降水 card below. ----
+        val heroCard = glassCard(8)
         val heroLabel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2856,10 +3107,15 @@ class MainActivity : Activity() {
         }
         val detailHourRange = if (crossesMidnight) outing.offsets else 0..23
         val series = DetailChartSeries(detailHourRange, sortedHours)
-        heroCard.addView(TextView(this).apply {
+
+        // ---- 降水カード (v0.1.47): the day's shape — feel line +
+        // rain bars — as its own block, out of the hero card ----
+        val rainCard = glassCard(12)
+        cardTitle(rainCard, IconKind.CLOUD_RAIN, "降水")
+        rainCard.addView(TextView(this).apply {
             text = series.legend(largeType = fontScale() >= 1.3f)
             textSize = 13f; setTextColor(sub)
-            setPadding(0, dp(16), 0, dp(4))
+            setPadding(0, dp(10), 0, dp(4))
         })
         val chart = TempChartView(
             this, series, nowHour,
@@ -2875,8 +3131,8 @@ class MainActivity : Activity() {
         )
         chart.contentDescription = series.description
         chart.isFocusable = true
-        heroCard.addView(chart)
-        col.addView(heroCard)
+        rainCard.addView(chart)
+        col.addView(rainCard)
 
         // ---- 気圧カード: current value + sparkline + one line ----
         val presCard = glassCard(12)
@@ -2934,7 +3190,12 @@ class MainActivity : Activity() {
         })
         col.addView(presCard)
 
-        col.addView(disclosure("時間別の予報", detailExpanded, { detailExpanded = it }) {
+        // ---- くわしく (v0.1.47): this app's own reading of the day —
+        // the outing's feel, then the full numeric table — folded
+        // under the ordinary forecast blocks ----
+        col.addView(disclosure("くわしく", detailExpanded, { detailExpanded = it }) {
+            val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            wrap.addView(heroCard)
             val card = glassCard(8)
             card.setPadding(dp(12), dp(8), dp(12), dp(8))
             addHourlyForecast(card, today, detailHourRange)
@@ -2950,7 +3211,8 @@ class MainActivity : Activity() {
                 val sunset = today.sunset.substringAfter('T').ifBlank { "未取得" }
                 detailRow(card, "日の出 ／ 日の入り", "$sunrise ／ $sunset")
             }
-            card
+            wrap.addView(card)
+            wrap
         })
 
         // Attribution stays visible under the data it describes (CC BY
@@ -3341,7 +3603,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.46（プロトタイプ）"
+            text = "天気のこたえ v0.1.47（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
