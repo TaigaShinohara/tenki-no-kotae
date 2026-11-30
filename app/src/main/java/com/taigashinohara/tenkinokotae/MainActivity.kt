@@ -1652,19 +1652,15 @@ class MainActivity : Activity() {
     // budget): the design sizes are the maxima, the floors keep the
     // text readable when a large device font scale (or the longest
     // answers) force a shrink. One fitted size is shared by all
-    // four cards, so the grid never mixes sizes.
+    // three cards, so the row never mixes sizes.
 
     /** The answer's design size (sp) and its shrink floor. */
     private val ANSWER_SIZE_MAX_SP = 15f
     private val ANSWER_SIZE_MIN_SP = 12f
 
-    /** The pressure note's design size (sp) and its shrink floor. */
+    /** The card note's design size (sp) and its shrink floor. */
     private val NOTE_SIZE_MAX_SP = 12f
     private val NOTE_SIZE_MIN_SP = 10.5f
-
-    /** The top pressure advice line's text size / line height. */
-    private val PRESSURE_LINE_SIZE_SP = 16f
-    private val PRESSURE_LINE_HEIGHT_DP = 20f
 
     /** The device font scale (1.0 = the system default size). */
     private fun fontScale(): Float {
@@ -1690,7 +1686,7 @@ class MainActivity : Activity() {
         (cardLineHeightDp(sizeSp) * resources.displayMetrics.density)
             .toInt().coerceAtLeast(1)
 
-    /** Home shows rain protection and sunscreen side by side, with timing under the rain answer. */
+    /** One of Home's three answer cards （服装 / 雨傘 / 日焼け止め, v0.1.46), with timing under the rain answer. */
     private fun answerChip(
         icon: IconKind, label: String, answer: String, note: String = "",
         answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
@@ -1794,15 +1790,33 @@ class MainActivity : Activity() {
 
     private data class ConclusionFit(val sizeSp: Float, val text: String)
 
-    /** Fit the clothing headline at normal scale. At large type, let Android wrap Japanese phrases. */
-    private fun fitConclusion(headline: String): ConclusionFit {
+    /**
+     * Fit a display headline to the column width by measurement
+     * (the v0.1.44 fitting discipline, generalized in v0.1.46 for
+     * the two big home headlines): the largest size in
+     * [minSp]..[maxSp] at which [text] measures inside the width;
+     * below [minSp] the sentence is broken at a phrase boundary
+     * instead (at a large device font scale Android wraps it).
+     */
+    private fun fitHeadline(text: String, maxSp: Float, minSp: Float): ConclusionFit {
         val available = (resources.displayMetrics.widthPixels - dp(40)) * 0.98f
         val paint = boldPaint(100f)
-        val width = paint.measureText(headline)
-        val fit = if (available > 0 && width > 0) 100f * available / width else 46f
-        val text = if (fit < 24f && fontScale() < 1.5f) breakSentence(paint, headline) else headline
-        return ConclusionFit(fit.coerceIn(24f, 46f), text)
+        val width = paint.measureText(text)
+        val fit = if (available > 0 && width > 0) 100f * available / width else maxSp
+        val out = if (fit < minSp && fontScale() < 1.5f) breakSentence(paint, text) else text
+        return ConclusionFit(fit.coerceIn(minSp, maxSp), out)
     }
+
+    /** The 前日比 headline's size band (v0.1.46): the screen's largest text. */
+    private val DIFF_SIZE_MAX_SP = 62f
+    private val DIFF_SIZE_MIN_SP = 26f
+
+    /** The 気圧 headline's size band (v0.1.46): second to the diff. */
+    private val PRESSURE_SIZE_MAX_SP = 46f
+    private val PRESSURE_SIZE_MIN_SP = 24f
+
+    /** The headline intro's size (「昨日より」, v0.1.46). */
+    private val INTRO_SIZE_SP = 22f
 
     /**
      * Breaks one sentence into two lines at a phrase boundary: the
@@ -1873,24 +1887,23 @@ class MainActivity : Activity() {
      * - column padding 20 + 12 and the city header (13sp; 21dp at
      *   the default font scale — the value the budgets have used
      *   since v0.1.15 — growing with the font scale past it,
-     *   v0.1.44);
-     * - the conclusion: 10dp lead-in plus one fitted line height
-     *   per *rendered* line of [fit] — a sentence fitConclusion
-     *   broke at a phrase boundary is one list entry but two
-     *   rendered lines, and counting entries underpaid the stack
-     *   by a full line on those days (found by the v0.1.44
-     *   longest-text fixture: the 明日 small line sank behind the
-     *   tab bar on rank-3 clothing days);
-     * - the gap note when present: 8dp padding + its 26dp line;
-     * - the top pressure advice line when present (v0.1.44): 8dp
-     *   padding + [pressureLineCount] × its 20dp line height + the
-     *   line's font padding (0.4em of its 16sp through the font
-     *   scale — the TextView's includeFontPadding adds the font's
-     *   top / bottom extents beyond the set line height, and the
-     *   first recording showed the stack half a small line over
-     *   without it);
-     * - the answer cards (v0.1.37; a 2x2 grid since v0.1.43): two
-     *   rows of [answerCardHeightDp] with an 8dp gap between them;
+     *   v0.1.44), plus the caller's [headerExtraDp] (the forecast
+     *   header's day-selector row and the scope line);
+     * - the headline block (v0.1.46): the intro line (8dp lead-in
+     *   + its 22sp line at the header's 1.45 growth factor), the
+     *   前日比 display line (6dp lead-in plus one fitted line
+     *   height per *rendered* line of [diffFit] — a sentence
+     *   fitHeadline broke at a phrase boundary is one entry but
+     *   two rendered lines, and counting entries underpaid the
+     *   stack by a full line, the v0.1.44 lesson), the 気圧
+     *   display line (4dp lead-in, same per-line rule for
+     *   [pressureFit]), the pressure note small line when present
+     *   (6dp lead-in + the shared small-line height), the partial
+     *   clothing note when present (one 16sp line), and the gap
+     *   note when present: 8dp padding + its 26dp line;
+     * - the answer cards (v0.1.37; one row of three since
+     *   v0.1.46): one [answerCardHeightDp] + the row's 8dp top
+     *   padding;
      * - the small lines: 10dp top padding + [smallLineCount] × their
      *   line height + 5dp gaps between them. The line height is
      *   22dp at the default font scale; past it, each line's font
@@ -1898,31 +1911,35 @@ class MainActivity : Activity() {
      *   as the header's term above).
      */
     private fun homeFixedHeightDp(
-        fit: ConclusionFit, hasGapNote: Boolean, chipAnswerLines: Int, smallLineCount: Int,
+        diffFit: ConclusionFit, pressureFit: ConclusionFit,
+        hasGapNote: Boolean, hasPartialNote: Boolean, hasPressureNote: Boolean,
+        chipAnswerLines: Int, smallLineCount: Int,
         headerExtraDp: Float = 0f, cardNoteLines: Int = 0,
-        pressureLineCount: Int = 0,
         cardAnswerSizeSp: Float = ANSWER_SIZE_MAX_SP,
         cardNoteSizeSp: Float = NOTE_SIZE_MAX_SP
     ): Float {
-        // headerExtraDp: night mode's header row grows by the toggle's
-        // vertical padding (v0.1.36); today mode's header is the bare
-        // city line as before.
+        // headerExtraDp: the forecast header's selector row beyond
+        // the base city line, plus the scope line (the caller sums
+        // them; night mode's toggle padding joined it in v0.1.36).
         var h = 32f + maxOf(21f, 13f * fontScale() * 1.45f) + headerExtraDp
-        // Rendered lines, not list entries: a broken sentence
+        // The intro line (「昨日より」): 8dp lead-in + its line.
+        h += 8f + INTRO_SIZE_SP * fontScale() * 1.45f
+        // Rendered lines, not list entries: a broken headline
         // carries its "\n" inside one entry (v0.1.44 fix above).
-        val renderedLines = 1 + fit.text.count { it == '\n' }
-        h += 10f + renderedLines * (fit.sizeSp * 1.22f).toInt()
+        val diffLines = 1 + diffFit.text.count { it == '\n' }
+        h += 6f + diffLines * (diffFit.sizeSp * 1.22f).toInt()
+        val pressureLines = 1 + pressureFit.text.count { it == '\n' }
+        h += 4f + pressureLines * (pressureFit.sizeSp * 1.22f).toInt()
+        val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
+        if (hasPressureNote) h += 6f + smallLineDp
+        if (hasPartialNote) h += 6f + 24f * fontScale()
         if (hasGapNote) h += 34f
-        if (pressureLineCount > 0) h += 8f +
-            pressureLineCount * PRESSURE_LINE_HEIGHT_DP +
-            PRESSURE_LINE_SIZE_SP * fontScale() * 0.4f
         h += answerCardHeightDp(
             chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
         ) + 8
-        val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
         h += 10 + smallLineCount * smallLineDp +
             (smallLineCount - 1).coerceAtLeast(0) * 5
-        // The sky-direct texts (header, conclusion, gap note, the
+        // The sky-direct texts (header, headlines, gap note, the
         // small lines) carry font padding the flat terms above were
         // calibrated with at the default font scale; past it, that
         // padding grows with the scale while the set line heights
@@ -1945,8 +1962,9 @@ class MainActivity : Activity() {
         maxOf(20f, 13f * fontScale() * 1.45f)
 
     /**
-     * One answer card's height (dp), the same for all four cards so
-     * the 2x2 grid's heights are equal (v0.1.43): 8dp card padding
+     * One answer card's height (dp), the same for all three cards
+     * so the row's heights are equal (a 2x2 grid in v0.1.43, one
+     * row of three since v0.1.46): 8dp card padding
      * + 24dp icon + 4dp label padding + the label's height
      * ([labelHeightDp]) + 2dp answer padding + [chipAnswerLines] ×
      * the answers' line height at the day's fitted size
@@ -1954,9 +1972,9 @@ class MainActivity : Activity() {
      * the day has one (3dp padding + [cardNoteLines] × the note's
      * line height at [noteSizeSp]) + 8dp card padding. The note
      * block is reserved in every card's height on note days — only
-     * the pressure card fills it — so all four stay one height.
+     * the umbrella card fills it — so all three stay one height.
      * The padding / icon / label-padding values are the v0.1.43
-     * trims (14/28/5 until v0.1.42): the grid's second row is paid
+     * trims (14/28/5 until v0.1.42): the grid's second row was paid
      * for inside the cards first (docs/FEATURE_v0.1.43.md). The
      * line heights were flat 20 / 16dp until v0.1.43; since
      * v0.1.44 they follow the fitted sizes and the font scale, so
@@ -1975,14 +1993,15 @@ class MainActivity : Activity() {
 
     /**
      * The text width (px) inside one answer card: each card gets
-     * half of the column width minus the one 8dp gap between the
-     * two cards in its row (v0.1.43; the three-across row divided
-     * by 3 until v0.1.42) and its own side padding (8+8dp since
-     * v0.1.44; 6+6 until v0.1.43).
+     * a third of the column width minus the two 8dp gaps between
+     * the three cards in the row (v0.1.46; half each in the
+     * two-chip row until then, a 2x2 grid's half in v0.1.43) and
+     * its own side padding (8+8dp since v0.1.44; 6+6 until
+     * v0.1.43).
      */
     private fun cardTextWidthPx(): Float {
         val dm = resources.displayMetrics
-        return (dm.widthPixels - dp(40) - dp(8)) / 2f - dp(16)
+        return (dm.widthPixels - dp(40) - dp(16)) / 3f - dp(16)
     }
 
     /** Lines [text] wraps to at [paint]'s size within [widthPx]. */
@@ -2022,7 +2041,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * How many lines the tallest of the four card answers wraps to
+     * How many lines the tallest of the three card answers wraps to
      * at the day's fitted [sizeSp] (1..3, the cards' maxLines),
      * measured with the same bold face the cards render in. A
      * non-positive width falls back to the maximum — the
@@ -2036,7 +2055,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * The pressure note's fitted size (v0.1.44): the largest size
+     * The card note's fitted size (v0.1.44): the largest size
      * in [NOTE_SIZE_MIN_SP]..[NOTE_SIZE_MAX_SP] at which the note
      * wraps to at most its two lines — the note is short, so this
      * stays at the full 12sp until a large font scale stretches it.
@@ -2056,7 +2075,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * How many lines the pressure card's note wraps to at its
+     * How many lines the card note (the umbrella timing) wraps to at its
      * fitted [sizeSp] (0 when the day has no note), measured with
      * the regular face against the same card text width as
      * [chipAnswerLines], capped at the note view's maxLines (2).
@@ -2070,26 +2089,15 @@ class MainActivity : Activity() {
         return wrappedLines(paint, note, width).coerceIn(1, 2)
     }
 
-    /** Surface pressure on Home only when the selected sensitivity calls for action. */
-    private fun pressureAdviceText(pres: Rules.PressureAdvice): String {
-        if (!pres.visible) return ""
-        val change = pres.timingNote.ifEmpty { pres.state }
-        return "気圧は$change。${pres.action}"
-    }
-
-    /**
-     * How many lines the top pressure advice wraps to (0 when
-     * absent), measured in its bold 16sp face against the width
-     * left of the conclusion column after its 20dp icon and 8dp
-     * gap, capped at the view's maxLines (2).
-     */
-    private fun pressureAdviceLines(text: String): Int {
-        if (text.isEmpty()) return 0
-        val availPx = resources.displayMetrics.widthPixels - dp(40) - dp(20) - dp(8)
-        if (availPx <= 0) return 2
-        return wrappedLines(
-            boldPaint(PRESSURE_LINE_SIZE_SP), text, availPx.toFloat()
-        ).coerceIn(1, 2)
+    /** The clothing rank's picture, for the 服装 answer card (v0.1.46). */
+    private fun clothingIcon(rank: Int): IconKind = when (rank) {
+        0 -> IconKind.TEE
+        1 -> IconKind.SHIRT_MID
+        2 -> IconKind.SHIRT_LONG
+        3 -> IconKind.SWEATER
+        4 -> IconKind.COAT
+        5 -> IconKind.COAT_SCARF
+        else -> IconKind.DOWN
     }
 
     private fun dates(f: Forecast, now: LocalDateTime = nowTokyo()): ForecastDates =
@@ -2192,8 +2200,6 @@ class MainActivity : Activity() {
         val sun = advice.sunscreen
         val pres = Rules.pressure(disp, sensitivity())
         val gapNoteText = advice.layerNote
-        val pressureLineText = pressureAdviceText(pres)
-        val pressureLineCount = pressureAdviceLines(pressureLineText)
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), 0)
@@ -2208,8 +2214,14 @@ class MainActivity : Activity() {
         // fresh data has just arrived (stageIn below).
         val intro = mutableListOf<View>()
 
-        // ---- conclusion: every sentence its own block of display type ----
-        val conclusionGroup = LinearLayout(this).apply {
+        // ---- headline block (v0.1.46): the day-over-day diff is the
+        // screen's largest text and the pressure the second largest,
+        // per the user's word (「まずは昨日より暑いか寒いか。気圧は
+        // 高いか低いか。を一番大きなテキスト表示してほしい」) and
+        // the approved mock. The clothing answer moved down into
+        // the answer cards; the scope line stays on top as the
+        // outing's frame. ----
+        val headlineGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         val scope = when {
@@ -2217,44 +2229,87 @@ class MainActivity : Activity() {
             advice.finished -> "${hours.label}の外出"
             else -> "${dispWord}の外出　${hours.label}"
         }
-        conclusionGroup.addView(TextView(this).apply {
+        headlineGroup.addView(TextView(this).apply {
             text = scope
             textSize = 16f
             setTextColor(sub)
             skyHaloSmall(this)
         })
         val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
-        val headline = clothingTitle ?: "服装を判断する予報が不足しています"
-        val fit = fitConclusion(headline)
-        conclusionGroup.addView(TextView(this).apply {
-            text = fit.text
-            textSize = fit.sizeSp
+        // The diff headline: the comparison against the base day,
+        // split into its intro (「昨日より」) and its display word
+        // (「ぐっと寒い」). When no matched hours exist, the
+        // headline falls back to the day's own feel (Rules.feelWord,
+        // the conclusionNoYesterday bands) under the day's own
+        // name — never a fabricated comparison.
+        val diffHeadline = advice.comparisonDiff?.let { Rules.diffHeadline(it, base) }
+        val introText = diffHeadline?.intro ?: "${dispWord}は"
+        val diffText = diffHeadline?.big ?: run {
+            val temps = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite)
+            if (temps.isEmpty()) "予報が不足しています" else Rules.feelWord(temps.average())
+        }
+        val diffFit = fitHeadline(diffText, DIFF_SIZE_MAX_SP, DIFF_SIZE_MIN_SP)
+        headlineGroup.addView(TextView(this).apply {
+            text = introText
+            textSize = INTRO_SIZE_SP
             setTextColor(ink)
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(10), 0, 0)
-            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-            if (fontScale() <= 1f) lineHeight = dp((fit.sizeSp * 1.22f).toInt())
+            setPadding(0, dp(8), 0, 0)
             skyHalo(this)
         })
-        val partialClothing = if (advice.clothingPartial) "服装は一部の予報からの目安" else null
-        val comparisonText = listOfNotNull(partialClothing, advice.comparisonPhrase).joinToString(" ・ ")
-        comparisonText.takeIf { it.isNotEmpty() }?.let { phrase ->
-            conclusionGroup.addView(TextView(this).apply {
-                text = phrase
+        headlineGroup.addView(TextView(this).apply {
+            text = diffFit.text
+            textSize = diffFit.sizeSp
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(6), 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            if (fontScale() <= 1f) lineHeight = dp((diffFit.sizeSp * 1.22f).toInt())
+            skyHalo(this)
+        })
+        val pressureFit = fitHeadline(
+            "気圧 ${pres.headline}", PRESSURE_SIZE_MAX_SP, PRESSURE_SIZE_MIN_SP
+        )
+        headlineGroup.addView(TextView(this).apply {
+            text = pressureFit.text
+            textSize = pressureFit.sizeSp
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            if (fontScale() <= 1f) lineHeight = dp((pressureFit.sizeSp * 1.22f).toInt())
+            skyHalo(this)
+        })
+        // The 体調のひとこと stays at the top on the days the
+        // sensitivity surfaces it (the v0.1.44 request), now as a
+        // small line under the pressure headline. The v0.1.44
+        // sentence-form advice line (timing + action) leaves Home
+        // with the big display's arrival — Detail keeps the full
+        // sentence (state / timing / action).
+        val pressureNote = pres.note
+        if (pressureNote.isNotEmpty()) {
+            val noteRow = smallLine(pressureIcon(pres), "気圧", pressureNote, ink)
+            noteRow.setPadding(0, dp(6), 0, 0)
+            headlineGroup.addView(noteRow)
+        }
+        if (advice.clothingPartial) {
+            headlineGroup.addView(TextView(this).apply {
+                text = "服装は一部の予報からの目安"
                 textSize = 16f
                 setTextColor(sub)
+                setPadding(0, dp(6), 0, 0)
                 skyHaloSmall(this)
             })
         }
         gapNoteText?.let { note ->
-            // Part of the conclusion block (v0.1.5: at body size the
+            // Part of the headline block (v0.1.5: at body size the
             // accent on the base broke the body gate; as 20sp bold it
-            // is large text). It takes the same halo as the conclusion;
+            // is large text). It takes the same halo as the headlines;
             // in the concept-A palette the accent is ink itself in
             // light mode and the pale sky blue in dark, both clear of
             // the 3:1 gate on the halo (docs/FEATURE_v0.1.37.md).
-            conclusionGroup.addView(TextView(this).apply {
+            headlineGroup.addView(TextView(this).apply {
                 text = note; textSize = 20f; setTextColor(accent)
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, dp(8), 0, 0)
@@ -2262,27 +2317,8 @@ class MainActivity : Activity() {
                 skyHalo(this)
             })
         }
-        if (pressureLineText.isNotEmpty()) {
-            val prow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(8), 0, 0)
-            }
-            val piv = IconView(this, pressureIcon(pres), accent)
-            piv.contentDescription = "気圧"
-            prow.addView(piv, LinearLayout.LayoutParams(dp(20), dp(20)))
-            prow.addView(TextView(this).apply {
-                text = pressureLineText
-                textSize = PRESSURE_LINE_SIZE_SP; setTextColor(ink)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(dp(8), 0, 0, 0)
-                if (fontScale() <= 1f) lineHeight = dp(PRESSURE_LINE_HEIGHT_DP.toInt())
-                skyHaloSmall(this)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            conclusionGroup.addView(prow)
-        }
-        col.addView(conclusionGroup)
-        intro.add(conclusionGroup)
+        col.addView(headlineGroup)
+        intro.add(headlineGroup)
 
         val umbChip = when (umb?.level) {
             Rules.UmbrellaLevel.NEED -> "必要"
@@ -2305,7 +2341,8 @@ class MainActivity : Activity() {
         // tomorrow (v0.1.36).
         val weatherPerson = advice.personSpec()
         val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
-        val cardAnswers = listOf(umbChip, sunChip)
+        val clothingAnswer = clothingTitle ?: "予報が不足"
+        val cardAnswers = listOf(clothingAnswer, umbChip, sunChip)
         val answerSize = fitAnswerTextSize(cardAnswers)
         val cardAnswerLines = chipAnswerLines(cardAnswers, answerSize)
         val noteSize = fitNoteTextSize(rainTiming)
@@ -2315,12 +2352,14 @@ class MainActivity : Activity() {
         val personH = PersonFigure.heightDp(
             homeColumnHeightDp(),
             homeFixedHeightDp(
-                fit, gapNoteText != null,
-                cardAnswerLines,
-                smallLineCount,
-                headerExtraDp = 30f + 24f * fontScale() + (if (comparisonText.isNotEmpty()) 24f * fontScale() else 0f),
+                diffFit, pressureFit,
+                hasGapNote = gapNoteText != null,
+                hasPartialNote = advice.clothingPartial,
+                hasPressureNote = pressureNote.isNotEmpty(),
+                chipAnswerLines = cardAnswerLines,
+                smallLineCount = smallLineCount,
+                headerExtraDp = 30f + 24f * fontScale(),
                 cardNoteLines = noteLines,
-                pressureLineCount = pressureLineCount,
                 cardAnswerSizeSp = answerSize,
                 cardNoteSizeSp = noteSize
             ) + (if (showParasol) 20f * fontScale() else 0f),
@@ -2336,6 +2375,11 @@ class MainActivity : Activity() {
             if (answers.childCount > 0) params.leftMargin = dp(8)
             answers.addView(card, params)
         }
+        addAnswer(answerChip(
+            clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART,
+            "服装",
+            clothingAnswer, answerSizeSp = answerSize
+        ))
         addAnswer(answerChip(
             umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
             if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘",
@@ -3224,7 +3268,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.45（プロトタイプ）"
+            text = "天気のこたえ v0.1.46（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)

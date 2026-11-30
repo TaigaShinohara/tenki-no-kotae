@@ -18,7 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The two remaining answer cards and the complete clothing headline must fit at each font scale. */
+/** The three answer cards and the two big headlines （前日比／気圧, v0.1.46) must fit at each font scale. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
@@ -57,7 +57,7 @@ class MainActivityCardFitTest {
 
     /** The answer cards, found through their labels. */
     private fun cards(decor: View): List<ViewGroup> =
-        listOf("帰宅までの雨傘", "日焼け止め").map { label ->
+        listOf("服装", "帰宅までの雨傘", "日焼け止め").map { label ->
             val labelView = ScreenshotSupport.findByText(decor, label)
             assertNotNull("card label $label not found", labelView)
             labelView!!.parent as ViewGroup
@@ -83,7 +83,7 @@ class MainActivityCardFitTest {
         val cards = cards(decor)
         val heights = cards.map { it.height }
         assertTrue(
-            "both cards must share one height, got $heights",
+            "all cards must share one height, got $heights",
             heights.distinct().size == 1
         )
         for ((i, card) in cards.withIndex()) {
@@ -133,11 +133,18 @@ class MainActivityCardFitTest {
             "the strongest sunscreen answer should be up",
             ScreenshotSupport.findByText(decor, "必須＋帽子か日傘も")
         )
-        val topLine = ScreenshotSupport.textViews(decor).firstOrNull {
-            it.text.toString().contains("時に低下") && it.text.toString().contains("休憩")
-        }
-        assertNotNull("the top pressure advice line should be up", topLine)
-        assertTextFits(topLine!!, "top pressure advice line")
+        // v0.1.46: the two big headlines lead the screen and must
+        // fit the column width untruncated at every font scale; the
+        // pressure note sits under the pressure headline.
+        val diffBig = ScreenshotSupport.findByText(decor, "ほぼ同じ体感")
+        assertNotNull("the diff headline should be up", diffBig)
+        assertTextFits(diffBig!!, "diff headline")
+        val pressureBig = ScreenshotSupport.findByText(decor, "気圧 低め")
+        assertNotNull("the pressure headline should be up", pressureBig)
+        assertTextFits(pressureBig!!, "pressure headline")
+        val note = ScreenshotSupport.findByText(decor, "頭痛・だるさが出やすいかも")
+        assertNotNull("the pressure note should be up", note)
+        assertTextFits(note!!, "pressure note")
     }
 
     @Test
