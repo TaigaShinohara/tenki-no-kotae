@@ -71,8 +71,14 @@ class MainActivityNavigationTest {
         )
         assertLaidOut(activity, "home")
 
-        // Detail: 体感温度 hero + UV最大 stat, no figure.
+        // Detail: v0.1.47 leads with the hourly strip; the 体感温度
+        // hero + UV最大 stat live in the くわしく fold. No figure.
         clickTab(activity, "数値で見る")
+        assertNotNull(ScreenshotSupport.findByText(decor, "1時間ごとの予報"))
+        val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
+        assertNotNull("detail should carry the くわしく fold", fold)
+        fold!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(
             ScreenshotSupport.findByContentDescription(decor, "体感温度")
         )
