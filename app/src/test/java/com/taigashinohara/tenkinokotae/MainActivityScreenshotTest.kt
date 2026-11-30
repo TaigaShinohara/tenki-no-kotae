@@ -152,11 +152,54 @@ class MainActivityScreenshotTest {
     fun detail_numbersTab() {
         val activity = launch()
         clickTab(activity, "数値で見る")
+        val decor = activity.window.decorView
+        // v0.1.47: the ordinary weather face leads — the hourly
+        // strip from now, then the daily list (the sunny fixture
+        // holds today and tomorrow ahead, so the list counts two).
         assertNotNull(
-            "detail should show the UV最大 stat",
-            ScreenshotSupport.findByText(activity.window.decorView, "UV最大")
+            "detail should show the hourly strip",
+            ScreenshotSupport.findByText(decor, "1時間ごとの予報")
+        )
+        assertNotNull(
+            "detail should show the daily list",
+            ScreenshotSupport.findByText(decor, "2日間の予報")
+        )
+        assertNotNull(
+            "the strip should open at the current hour",
+            ScreenshotSupport.findByText(decor, "現在")
         )
         capture(activity, "detail.png")
+        // This app's own figures live in the くわしく fold now.
+        val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
+        assertNotNull("detail should carry the くわしく fold", fold)
+        fold!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(
+            "detail should show the UV最大 stat",
+            ScreenshotSupport.findByText(decor, "UV最大")
+        )
+    }
+
+    @Test
+    fun detail_dailyList() {
+        val activity = launch()
+        clickTab(activity, "数値で見る")
+        val decor = activity.window.decorView
+        val title = ScreenshotSupport.findByText(decor, "2日間の予報")
+        assertNotNull("daily list title", title)
+        // Scroll the daily card into the viewport, then capture the
+        // middle of the screen (the report asks for both states).
+        val sv = ScreenshotSupport.allViews(decor)
+            .filterIsInstance<android.widget.ScrollView>().single()
+        var y = 0
+        var v: android.view.View = title!!
+        while (v.parent is android.view.View && v.parent !== sv) {
+            y += v.top
+            v = v.parent as android.view.View
+        }
+        sv.scrollTo(0, maxOf(0, y - 120))
+        shadowOf(Looper.getMainLooper()).idle()
+        capture(activity, "detail_days.png")
     }
 
     @Test

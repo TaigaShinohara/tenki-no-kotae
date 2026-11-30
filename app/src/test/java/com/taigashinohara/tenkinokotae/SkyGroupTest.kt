@@ -38,6 +38,32 @@ class SkyGroupTest {
         assertEquals(SkyGroup.CLEAR, skyGroupForCode(-1))
     }
 
+    @Test
+    fun iconForCode_followsTheGroupsWithDayNightOnlyForClearish() {
+        // v0.1.47: the detail screen's forecast blocks wear these.
+        assertEquals(IconKind.SUN, weatherIconForCode(0, daytime = true))
+        assertEquals(IconKind.MOON, weatherIconForCode(0, daytime = false))
+        assertEquals(IconKind.CLOUD_SUN, weatherIconForCode(2, daytime = true))
+        assertEquals(IconKind.CLOUD_MOON, weatherIconForCode(1, daytime = false))
+        assertEquals(IconKind.CLOUD, weatherIconForCode(3, daytime = true))
+        assertEquals(IconKind.CLOUD, weatherIconForCode(3, daytime = false))
+        assertEquals(IconKind.CLOUD_RAIN, weatherIconForCode(63, daytime = false))
+        assertEquals(IconKind.CLOUD_SNOW, weatherIconForCode(73, daytime = true))
+        assertEquals(IconKind.CLOUD_THUNDER, weatherIconForCode(95, daytime = true))
+        assertEquals(IconKind.FOG, weatherIconForCode(45, daytime = false))
+    }
+
+    @Test
+    fun wordForCode_namesEveryGroup() {
+        assertEquals("晴れ", weatherWordForCode(0))
+        assertEquals("晴れ時々くもり", weatherWordForCode(2))
+        assertEquals("くもり", weatherWordForCode(3))
+        assertEquals("雨", weatherWordForCode(61))
+        assertEquals("雪", weatherWordForCode(71))
+        assertEquals("雷雨", weatherWordForCode(95))
+        assertEquals("霧", weatherWordForCode(48))
+    }
+
     private fun snapshot(code: Int, sunrise: Int = 360, sunset: Int = 1080) =
         WidgetSnapshot.Data(
             city = "大阪", headline = "x", umbrella = "x",

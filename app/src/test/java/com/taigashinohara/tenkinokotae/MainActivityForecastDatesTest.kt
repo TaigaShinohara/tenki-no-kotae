@@ -48,6 +48,8 @@ class MainActivityForecastDatesTest {
         tap(decor, "明日の天気を見る")
         tap(decor, "数値で見る")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る")!!.isSelected)
+        // v0.1.47: the hero figures live in the くわしく fold.
+        tap(decor, "くわしく")
         assertNotNull(ScreenshotSupport.findByText(decor, "体感温度（外出中の平均）"))
         assertNotNull(ScreenshotSupport.findByText(decor, "最高気温"))
         assertNotNull(ScreenshotSupport.findByText(decor, "最低気温"))
@@ -153,13 +155,14 @@ class MainActivityForecastDatesTest {
         hourly.keys().forEach { hourly.getJSONArray(it).remove(midnight) }
         val decor = launch(overnight = true, cache = forecast.toString()).window.decorView
         tap(decor, "数値で見る")
-        val header = ScreenshotSupport.findByContentDescription(decor, "時間別の予報")!!
+        // v0.1.47: the full hourly table lives in the くわしく fold.
+        val header = ScreenshotSupport.findByContentDescription(decor, "くわしく")!!
         header.isFocusableInTouchMode = true
         assertTrue(header.requestFocus())
         val scroll = ScreenshotSupport.allViews(decor).filterIsInstance<ScrollView>().single()
         scroll.scrollTo(0, 100)
         val position = scroll.scrollY
-        tap(decor, "時間別の予報")
+        tap(decor, "くわしく")
         assertTrue(header.isFocused)
         assertEquals(position, scroll.scrollY)
         fun row(label: String) = ScreenshotSupport.findByText(decor, label)!!.parent as android.view.ViewGroup
@@ -171,7 +174,7 @@ class MainActivityForecastDatesTest {
         assertEquals("0.1未満", values[4])
         assertEquals("1016.0", values[5])
         assertTrue(one.contentDescription.contains("降水確率 未取得、雨量 0.1 mm未満"))
-        tap(decor, "時間別の予報")
+        tap(decor, "くわしく")
         assertNull(ScreenshotSupport.findByText(decor, "翌0時"))
         assertTrue(header.isFocused)
     }
