@@ -37,6 +37,33 @@ fun skyGroupForCode(code: Int): SkyGroup = when (code) {
 }
 
 /**
+ * The icon a weather code wears in the detail screen's forecast
+ * blocks (v0.1.47): the same seven groups as the sky, drawn small.
+ * Only the two clear-ish groups have day / night variants — rain is
+ * rain at any hour — mirroring how the sky itself treats them.
+ */
+fun weatherIconForCode(code: Int, daytime: Boolean): IconKind = when (skyGroupForCode(code)) {
+    SkyGroup.CLEAR -> if (daytime) IconKind.SUN else IconKind.MOON
+    SkyGroup.PARTLY -> if (daytime) IconKind.CLOUD_SUN else IconKind.CLOUD_MOON
+    SkyGroup.CLOUDY -> IconKind.CLOUD
+    SkyGroup.RAIN -> IconKind.CLOUD_RAIN
+    SkyGroup.SNOW -> IconKind.CLOUD_SNOW
+    SkyGroup.THUNDER -> IconKind.CLOUD_THUNDER
+    SkyGroup.FOG -> IconKind.FOG
+}
+
+/** The one-word name of a weather code's group, for accessibility text. */
+fun weatherWordForCode(code: Int): String = when (skyGroupForCode(code)) {
+    SkyGroup.CLEAR -> "晴れ"
+    SkyGroup.PARTLY -> "晴れ時々くもり"
+    SkyGroup.CLOUDY -> "くもり"
+    SkyGroup.RAIN -> "雨"
+    SkyGroup.SNOW -> "雪"
+    SkyGroup.THUNDER -> "雷雨"
+    SkyGroup.FOG -> "霧"
+}
+
+/**
  * 生きている空 (v0.1.9): the background of every screen is the sky of
  * the selected place, right now — a slow animation driven only by data
  * the app already fetched (today's weather code / precipitation and

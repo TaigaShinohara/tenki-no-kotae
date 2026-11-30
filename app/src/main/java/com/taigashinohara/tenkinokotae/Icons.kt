@@ -36,6 +36,13 @@ enum class IconKind {
     // say — rising, and steady (wave + a level arrow).
     PRESSURE_RISE, PRESSURE_STABLE,
     MOON, SUN, PIN, THERMOMETER, ARROW_UP, ARROW_DOWN,
+    // v0.1.47: the detail screen grows a normal weather face
+    // (hourly strip + daily list), which needs the sky itself as
+    // icons — the seven SkyGroup moods, with day/night variants for
+    // the two clear-ish ones, plus the two section marks the new
+    // blocks wear (clock for the hours, calendar for the days).
+    CLOUD_SUN, CLOUD_MOON, CLOUD, CLOUD_RAIN, CLOUD_SNOW, CLOUD_THUNDER, FOG,
+    CLOCK, CALENDAR,
     // v0.1.37: the floating tab bar's three marks (the concept-A
     // mock leads each tab with a picture, like the rest of the app).
     HOME, CHART, SLIDERS
@@ -137,6 +144,27 @@ object Icons {
                     cxv + ca * rayOuter, cyv + sa * rayOuter
                 )
             }
+        }
+
+        /**
+         * The weather cloud (v0.1.47): a flat bottom, a small left
+         * bump and a tall right dome, drawn in a local 24-unit box
+         * scaled by [s] and offset by ([ox], [oy]) so the sun / moon /
+         * rain / snow / bolt variants can share one silhouette.
+         */
+        fun cloudPath(ox: Float, oy: Float, s: Float) {
+            fun lx(v: Float) = ox + v * s
+            fun ly(v: Float) = oy + v * s
+            p.reset()
+            p.moveTo(x(lx(6.5f)), y(ly(18.5f)))
+            p.lineTo(x(lx(17.5f)), y(ly(18.5f)))
+            p.quadTo(x(lx(20.6f)), y(ly(18.5f)), x(lx(20.6f)), y(ly(15.6f)))
+            p.quadTo(x(lx(20.6f)), y(ly(12.9f)), x(lx(17.7f)), y(ly(12.5f)))
+            p.quadTo(x(lx(16.9f)), y(ly(8.4f)), x(lx(13.1f)), y(ly(8.4f)))
+            p.quadTo(x(lx(9.7f)), y(ly(8.4f)), x(lx(9.2f)), y(ly(12.1f)))
+            p.quadTo(x(lx(5.9f)), y(ly(12.5f)), x(lx(5.9f)), y(ly(15.7f)))
+            p.quadTo(x(lx(5.9f)), y(ly(18.5f)), x(lx(6.5f)), y(ly(18.5f)))
+            canvas.drawPath(p, stroke)
         }
 
         fun pressureArrow(x1: Float, y1: Float, x2: Float, y2: Float) {
@@ -390,6 +418,67 @@ object Icons {
                 line(12f, 4.5f, 12f, 19f)
                 line(6.8f, 13.6f, 12f, 19f)
                 line(17.2f, 13.6f, 12f, 19f)
+            }
+            IconKind.CLOUD_SUN -> {
+                // Sun peeking from behind the cloud's left shoulder.
+                sun(7.2f, 6.8f, 2.4f, 3.7f, 5.3f)
+                cloudPath(3.5f, 5.5f, 0.82f)
+            }
+            IconKind.CLOUD_MOON -> {
+                // The MOON crescent's geometry at half scale, centred
+                // on (8.2, 7.4): same rects scaled about (12, 12),
+                // same angles, so the tips still meet.
+                p.reset()
+                p.moveTo(x(7.3f), y(3.3f))
+                p.arcTo(RectF(x(3.95f), y(3.15f), x(12.45f), y(11.65f)), 258f, -236f)
+                p.arcTo(RectF(x(6.44f), y(1.92f), x(14.04f), y(9.52f)), 59.7f, 159.7f)
+                canvas.drawPath(p, stroke)
+                cloudPath(3.5f, 5.5f, 0.82f)
+            }
+            IconKind.CLOUD -> cloudPath(0f, -0.5f, 1f)
+            IconKind.CLOUD_RAIN -> {
+                cloudPath(0f, -2.5f, 1f)
+                // Three short slanted streaks under the base.
+                line(8f, 18.8f, 7f, 21.6f)
+                line(12f, 18.8f, 11f, 21.6f)
+                line(16f, 18.8f, 15f, 21.6f)
+            }
+            IconKind.CLOUD_SNOW -> {
+                cloudPath(0f, -2.5f, 1f)
+                // Slow flakes: three dots, the middle one lower.
+                circle(8f, 19.9f, 1.0f, fill)
+                circle(12f, 20.9f, 1.0f, fill)
+                circle(16f, 19.9f, 1.0f, fill)
+            }
+            IconKind.CLOUD_THUNDER -> {
+                cloudPath(0f, -2.8f, 1f)
+                // One bolt under the dome — a shape, never a flash
+                // (the sky's no-blinking discipline, ART_DIRECTION §6).
+                p.reset()
+                moveTo(13.4f, 16.0f)
+                lineTo(10.6f, 20.2f)
+                lineTo(12.5f, 20.2f)
+                lineTo(10.9f, 23.2f)
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.FOG -> {
+                cloudPath(1.5f, -3.5f, 0.88f)
+                // Two drift lines, staggered, under the cloud.
+                line(6f, 17.2f, 18f, 17.2f)
+                line(8.5f, 20.6f, 15.5f, 20.6f)
+            }
+            IconKind.CLOCK -> {
+                circle(12f, 12f, 8.6f)
+                line(12f, 12f, 12f, 7.6f)
+                line(12f, 12f, 15.4f, 13.8f)
+            }
+            IconKind.CALENDAR -> {
+                p.reset()
+                p.addRoundRect(RectF(x(4f), y(5.5f), x(20f), y(20.5f)), 1.6f * u, 1.6f * u, Path.Direction.CW)
+                canvas.drawPath(p, stroke)
+                line(4f, 10.2f, 20f, 10.2f)
+                line(8f, 3.4f, 8f, 7.6f)
+                line(16f, 3.4f, 16f, 7.6f)
             }
             IconKind.HOME -> {
                 // Roof, walls, and a door — the fixed "home" shape.
