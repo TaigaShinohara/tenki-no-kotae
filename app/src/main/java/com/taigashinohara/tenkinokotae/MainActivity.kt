@@ -1911,7 +1911,8 @@ class MainActivity : Activity() {
      *   as the header's term above).
      */
     private fun homeFixedHeightDp(
-        diffFit: ConclusionFit, pressureFit: ConclusionFit,
+        diffFit: ConclusionFit, diffLines: Int,
+        pressureFit: ConclusionFit, pressureLines: Int,
         hasGapNote: Boolean, hasPartialNote: Boolean, hasPressureNote: Boolean,
         chipAnswerLines: Int, smallLineCount: Int,
         headerExtraDp: Float = 0f, cardNoteLines: Int = 0,
@@ -1924,14 +1925,19 @@ class MainActivity : Activity() {
         var h = 32f + maxOf(21f, 13f * fontScale() * 1.45f) + headerExtraDp
         // The intro line (「昨日より」): 8dp lead-in + its line.
         h += 8f + INTRO_SIZE_SP * fontScale() * 1.45f
-        // Rendered lines, not list entries: a broken headline
-        // carries its "\n" inside one entry (v0.1.44 fix above).
-        val diffLines = 1 + diffFit.text.count { it == '\n' }
+        // Headline lines as rendered (the caller counts them with
+        // renderedLines — phrase breaking can add a line the raw
+        // width did not suggest, the v0.1.46 lesson; a sentence
+        // fitHeadline broke at a phrase boundary counts its two
+        // rendered lines the same way, the v0.1.44 fix).
         h += 6f + diffLines * (diffFit.sizeSp * 1.22f).toInt()
-        val pressureLines = 1 + pressureFit.text.count { it == '\n' }
         h += 4f + pressureLines * (pressureFit.sizeSp * 1.22f).toInt()
         val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
-        if (hasPressureNote) h += 6f + smallLineDp
+        // The note row: 6dp lead-in + the small-line height + the
+        // text's font padding (~0.4em of 14sp — the same correction
+        // the v0.1.44 top line carried; without it a note day's
+        // stack overflows by a few dp and the home scrolls a hair).
+        if (hasPressureNote) h += 6f + smallLineDp + 6f
         if (hasPartialNote) h += 6f + 24f * fontScale()
         if (hasGapNote) h += 34f
         h += answerCardHeightDp(
@@ -2011,6 +2017,45 @@ class MainActivity : Activity() {
         return if (w <= 0f) 1 else ceil(w / widthPx).toInt().coerceAtLeast(1)
     }
 
+    /**
+     * Lines [text] actually renders to at [paint]'s size within
+     * [widthPx], laid out the way the answer / headline TextViews
+     * lay out (balanced breaks + phrase-aware Japanese breaking).
+     * The raw ceil in [wrappedLines] undercounts Japanese text:
+     * phrase breaking splits at phrase boundaries, so e.g. the
+     * sunscreen answer 「必須＋帽子か日傘も」 renders on three
+     * lines in a three-across card while its raw width suggests
+     * two — the v0.1.46 home overflow (the budget paid two lines,
+     * the card rendered three, and the stack scrolled a hair).
+     * Used for the card answers and the two big headlines; the
+     * card note keeps [wrappedLines] (its view breaks plainly).
+     */
+    private fun renderedLines(paint: Paint, text: String, widthPx: Float): Int {
+        if (text.isEmpty()) return 0
+        val w = widthPx.toInt()
+        if (w <= 0) return 3
+        // The views set a Japanese text locale (answerChip, the
+        // headlines): phrase segmentation only engages under it,
+        // so the measuring paint must carry it too — without it
+        // this count came back one line short on the sunscreen
+        // answer (measured in the v0.1.46 diagnostics).
+        val tp = android.text.TextPaint(paint)
+        tp.textLocale = java.util.Locale.JAPANESE
+        val builder = android.text.StaticLayout.Builder
+            .obtain(text, 0, text.length, tp, w)
+            .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED)
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            builder.setLineBreakConfig(
+                android.graphics.text.LineBreakConfig.Builder()
+                    .setLineBreakWordStyle(
+                        android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+                    )
+                    .build()
+            )
+        }
+        return builder.build().lineCount
+    }
+
     /** The bold face the card answers render in, at [sizeSp]. */
     private fun boldPaint(sizeSp: Float): Paint = Paint().apply {
         typeface = Typeface.DEFAULT_BOLD
@@ -2034,7 +2079,7 @@ class MainActivity : Activity() {
         var size = ANSWER_SIZE_MAX_SP
         while (size > ANSWER_SIZE_MIN_SP) {
             val paint = boldPaint(size)
-            if (answers.all { wrappedLines(paint, it, width) <= 2 }) return size
+            if (answers.all { renderedLines(paint, it, width) <= 2 }) return size
             size -= 0.5f
         }
         return ANSWER_SIZE_MIN_SP
@@ -2051,7 +2096,7 @@ class MainActivity : Activity() {
         val width = cardTextWidthPx()
         if (width <= 0f) return 3
         val paint = boldPaint(sizeSp)
-        return answers.maxOf { wrappedLines(paint, it, width) }.coerceIn(1, 3)
+        return answers.maxOf { renderedLines(paint, it, width) }.coerceIn(1, 3)
     }
 
     /**
@@ -2349,10 +2394,15 @@ class MainActivity : Activity() {
         val noteLines = cardNoteLines(rainTiming, noteSize)
         val cardH = answerCardHeightDp(cardAnswerLines, noteLines, answerSize, noteSize)
         val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
+        val headlineWidthPx = (resources.displayMetrics.widthPixels - dp(40)).toFloat()
+        val diffLines = renderedLines(boldPaint(diffFit.sizeSp), diffFit.text, headlineWidthPx)
+        val pressureLines = renderedLines(
+            boldPaint(pressureFit.sizeSp), pressureFit.text, headlineWidthPx
+        )
         val personH = PersonFigure.heightDp(
             homeColumnHeightDp(),
             homeFixedHeightDp(
-                diffFit, pressureFit,
+                diffFit, diffLines, pressureFit, pressureLines,
                 hasGapNote = gapNoteText != null,
                 hasPartialNote = advice.clothingPartial,
                 hasPressureNote = pressureNote.isNotEmpty(),
