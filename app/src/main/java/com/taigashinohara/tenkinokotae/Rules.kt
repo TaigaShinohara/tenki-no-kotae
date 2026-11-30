@@ -21,6 +21,39 @@ object Rules {
         else -> DiffResult("${base}とは別世界なくらい暖かい", 3)
     }
 
+    /**
+     * 前日比の大見出し（v0.1.46、本人の指示「まずは昨日より暑いか
+     * 寒いかを一番大きなテキスト表示」＋承認済みモック）：
+     * [diffWord] の文を、導入（「昨日より」）と特大で出す程度語
+     * （「ぐっと寒い」）に割った形。intro + big は常に
+     * [diffWord] の phrase と一致する（テストで担保）。
+     */
+    data class DiffHeadline(val intro: String, val big: String, val level: Int)
+
+    fun diffHeadline(diff: Double, base: String = "昨日"): DiffHeadline = when {
+        diff <= -10.0 -> DiffHeadline("${base}とは", "別世界なくらい寒い", -3)
+        diff <= -6.0 -> DiffHeadline("${base}より", "ぐっと寒い", -2)
+        diff <= -3.0 -> DiffHeadline("${base}より", "少し寒い", -1)
+        diff < 3.0 -> DiffHeadline("${base}と", "ほぼ同じ体感", 0)
+        diff < 6.0 -> DiffHeadline("${base}より", "少し暖かい", 1)
+        diff < 10.0 -> DiffHeadline("${base}より", "ぐっと暖かい", 2)
+        else -> DiffHeadline("${base}とは", "別世界なくらい暖かい", 3)
+    }
+
+    /**
+     * 日中体感温度そのものの評価語（前日比が作れない日の大見出し用）。
+     * [conclusionNoYesterday] の文と帯を共有する正本。
+     */
+    fun feelWord(avg: Double): String = when {
+        avg >= 28.0 -> "かなり暑い"
+        avg >= 23.0 -> "暖かい"
+        avg >= 18.0 -> "過ごしやすい暖かさ"
+        avg >= 13.0 -> "少し肌寒い"
+        avg >= 8.0 -> "寒い"
+        avg >= 3.0 -> "しっかり寒い"
+        else -> "凍える寒さ"
+    }
+
     /** その日に 9〜17時台のデータが1件でもあるか。 */
     fun hasDaytimeHours(day: DayForecast): Boolean = day.hours.any { it.hour in 9..17 }
 
@@ -222,6 +255,11 @@ object Rules {
      * [visible]（感度で決まる）を満たす日だけ値を持つ — 感度の
      * 効き方は「注意のひとことを出すかどうか」として残る。
      * [title] / [action] は詳細の「今日の答え」相当の全文で不変。
+     *
+     * v0.1.46 で [headline] を追加：ホームの大表示（前日比に次ぐ
+     * 2番目の特大文字「気圧 低め」）向けの短い語。下降系と
+     * 絶対的な低さは「低め」、上昇系は「高め」、安定は「安定」、
+     * 測れていない日は「未測定」。詳細な状態は [state] が正本。
      */
     data class PressureAdvice(
         val level: Int,
@@ -237,7 +275,9 @@ object Rules {
         /** カードの状態語。低い気圧では低さと傾向を分けて示し、実測できない傾向は未測定とする。 */
         val state: String,
         /** 体調のひとこと（カードの補足）。[visible] の日だけ値を持ち、それ以外は空。 */
-        val note: String
+        val note: String,
+        /** ホームの大表示向けの短い語（v0.1.46）：「低め」「高め」「安定」「未測定」。 */
+        val headline: String
     )
 
     fun pressure(day: DayForecast, sensitivity: Int): PressureAdvice {
@@ -307,9 +347,20 @@ object Rules {
             level == 1 -> "頭が重くなりやすいかも"
             else -> action // level 0: 「敏感な人は無理のない範囲で」
         }
+        // 大表示の語（v0.1.46）：下降系（dropLevel >= 0）と絶対的な
+        // 低さ（lowLevel >= 1）はどちらも「低め」。低くもなく下がりも
+        // していない上昇は「高め」、どちらでもなければ「安定」、
+        // 6時間ペアが測れていない日は「未測定」。
+        val headline = when {
+            dropLevel >= 0 -> "低め"
+            lowLevel >= 1 -> "低め"
+            state == "上がり気味" -> "高め"
+            state == "安定" -> "安定"
+            else -> "未測定"
+        }
         return PressureAdvice(
             level, isVisible, title, action, timing,
-            maxDrop, maxRise, minP, measured, state, note
+            maxDrop, maxRise, minP, measured, state, note, headline
         )
     }
 
@@ -440,16 +491,7 @@ object Rules {
         today: DayForecast, feelOffset: Int, dayWord: String = "今日"
     ): String {
         val avg = daytimeAvg(today)
-        val feel = when {
-            avg >= 28.0 -> "${dayWord}はかなり暑い"
-            avg >= 23.0 -> "${dayWord}は暖かい"
-            avg >= 18.0 -> "${dayWord}は過ごしやすい暖かさ"
-            avg >= 13.0 -> "${dayWord}は少し肌寒い"
-            avg >= 8.0 -> "${dayWord}は寒い"
-            avg >= 3.0 -> "${dayWord}はしっかり寒い"
-            else -> "${dayWord}は凍える寒さ"
-        }
-        return "$feel。${clothing(today, feelOffset).lead}"
+        return "${dayWord}は${feelWord(avg)}。${clothing(today, feelOffset).lead}"
     }
 
     /** 朝晩の寒暖差が大きい日の追加の一言（なければ null）。 */

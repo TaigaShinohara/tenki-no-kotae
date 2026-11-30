@@ -34,6 +34,33 @@ class RulesTest {
         assertEquals(3, Rules.diffWord(12.0).level)
     }
 
+    // v0.1.46: the home headline splits the diff phrase into the
+    // intro and the display word; joined, they must always reproduce
+    // diffWord's phrase exactly (one vocabulary, two shapes).
+    @Test fun diffHeadline_recomposesDiffWord() {
+        for (diff in listOf(-12.0, -10.0, -7.0, -3.0, -1.0, 0.0, 2.9, 3.0, 5.0, 8.0, 10.0, 15.0)) {
+            for (base in listOf("昨日", "今日")) {
+                val h = Rules.diffHeadline(diff, base)
+                assertEquals(Rules.diffWord(diff, base).phrase, h.intro + h.big)
+                assertEquals(Rules.diffWord(diff, base).level, h.level)
+            }
+        }
+        assertEquals("昨日より", Rules.diffHeadline(-7.0).intro)
+        assertEquals("ぐっと寒い", Rules.diffHeadline(-7.0).big)
+        assertEquals("ほぼ同じ体感", Rules.diffHeadline(0.0).big)
+        assertEquals("別世界なくらい暖かい", Rules.diffHeadline(12.0).big)
+    }
+
+    @Test fun feelWord_bands() {
+        assertEquals("かなり暑い", Rules.feelWord(28.0))
+        assertEquals("暖かい", Rules.feelWord(23.0))
+        assertEquals("過ごしやすい暖かさ", Rules.feelWord(18.0))
+        assertEquals("少し肌寒い", Rules.feelWord(13.0))
+        assertEquals("寒い", Rules.feelWord(8.0))
+        assertEquals("しっかり寒い", Rules.feelWord(3.0))
+        assertEquals("凍える寒さ", Rules.feelWord(2.9))
+    }
+
     @Test fun daytimeAvg_uses9to18() {
         val d = day(apparent = { it.toDouble() })
         // hours 9..17 average = (9+17)/2 = 13
@@ -148,6 +175,21 @@ class RulesTest {
         assertEquals(-1, r.level)
         assertEquals("上がり気味", r.state)
         assertEquals("", r.note)
+    }
+
+    // v0.1.46: the home big-display word. Falling (any drop level)
+    // and absolutely low both read 低め; a clean rise reads 高め;
+    // a steady day 安定; an unmeasurable day 未測定.
+    @Test fun pressureHeadline_words() {
+        assertEquals("低め", Rules.pressure(day(pressure = { 1024.0 - it * 1.2 }), 1).headline) // 急降下
+        assertEquals("低め", Rules.pressure(day(pressure = { 1020.0 - it * 0.6 }), 1).headline) // 下がり気味
+        assertEquals("低め", Rules.pressure(day(pressure = { 1015.0 - it * 0.3 }), 1).headline) // 少し下がり気味
+        assertEquals("低め", Rules.pressure(day(pressure = { 1005.0 }), 1).headline) // 低めで横ばい
+        assertEquals("低め", Rules.pressure(day(pressure = { 1002.0 + it * 0.6 }), 1).headline) // 低めで上がり気味
+        assertEquals("高め", Rules.pressure(day(pressure = { 1010.0 + it * 0.6 }), 1).headline) // 上がり気味
+        assertEquals("安定", Rules.pressure(day(pressure = { 1013.0 }), 1).headline)
+        val tooShort = day().copy(hours = day().hours.take(4))
+        assertEquals("未測定", Rules.pressure(tooShort, 1).headline)
     }
 
     @Test fun pressureState_levels() {
