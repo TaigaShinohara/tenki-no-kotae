@@ -1725,7 +1725,8 @@ class MainActivity : Activity() {
     private fun answerChip(
         icon: IconKind, label: String, answer: String, note: String = "",
         answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
-        noteSizeSp: Float = NOTE_SIZE_MAX_SP
+        noteSizeSp: Float = NOTE_SIZE_MAX_SP,
+        quiet: Boolean = false
     ): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1733,11 +1734,20 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = glassBg(24)
         }
-        val iv = IconView(this, icon, accent)
+        // A "not needed" answer is quiet (sub colour icon and word);
+        // only what the user must act on keeps the ink and accent.
+        val iv = IconView(this, icon, if (quiet) sub else accent)
         iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         c.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
         c.addView(TextView(this).apply {
             text = label
+            // Break a long label at a phrase boundary, never leaving
+            // a lone character on the second line.
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                textLocale = java.util.Locale.JAPANESE
+                lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            }
             textSize = 13f; setTextColor(sub)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -1750,7 +1760,7 @@ class MainActivity : Activity() {
                 textLocale = java.util.Locale.JAPANESE
                 lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             }
-            textSize = answerSizeSp; setTextColor(ink)
+            textSize = answerSizeSp; setTextColor(if (quiet) sub else ink)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             lineHeight = lineHeightPx(answerSizeSp)
@@ -1845,6 +1855,10 @@ class MainActivity : Activity() {
     /** The 前日比 headline's size band (v0.1.46): the screen's largest text. */
     private val DIFF_SIZE_MAX_SP = 62f
     private val DIFF_SIZE_MIN_SP = 26f
+
+    // Breathing room between the header row and the scope line (dp);
+    // part of the Home height budget (homeFixedHeightDp's headerExtraDp).
+    private val HEADER_GAP_DP = 8f
 
     /** The 気圧 headline's size band (v0.1.46): second to the diff. */
     private val PRESSURE_SIZE_MAX_SP = 46f
@@ -2197,11 +2211,13 @@ class MainActivity : Activity() {
         val cityButton = TextView(this).apply {
             text = "${city().name} ▾"
             textSize = 14f; setTextColor(sub); skyHaloSmall(this)
-            minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(48); gravity = Gravity.CENTER
+            background = ghostBg(24)
             contentDescription = "地点を変更、${city().name}"
             isFocusable = true
             setOnClickListener { showScreen(2) }
         }
+        cityButton.setPadding(dp(12), 0, dp(12), 0)
         bar.addView(cityButton)
         val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val today = todayTokyo()
@@ -2251,8 +2267,9 @@ class MainActivity : Activity() {
             options.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (chosen) 2f else 1f))
         }
         if (bar.orientation == LinearLayout.HORIZONTAL) {
-            cityButton.setPadding(0, 0, dp(8), 0)
-            bar.addView(options, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            bar.addView(options, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = dp(8)
+            })
         } else bar.addView(options)
         return bar
     }
@@ -2313,6 +2330,7 @@ class MainActivity : Activity() {
             text = scope
             textSize = 16f
             setTextColor(sub)
+            setPadding(0, dp(HEADER_GAP_DP.toInt()), 0, 0)
             skyHaloSmall(this)
         })
         val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
@@ -2443,7 +2461,7 @@ class MainActivity : Activity() {
                 hasPressureNote = pressureNote.isNotEmpty(),
                 chipAnswerLines = cardAnswerLines,
                 smallLineCount = smallLineCount,
-                headerExtraDp = 30f + 24f * fontScale(),
+                headerExtraDp = 30f + HEADER_GAP_DP + 24f * fontScale(),
                 cardNoteLines = noteLines,
                 cardAnswerSizeSp = answerSize,
                 cardNoteSizeSp = noteSize
@@ -2468,11 +2486,13 @@ class MainActivity : Activity() {
         addAnswer(answerChip(
             umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
             if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘",
-            umbChip, rainTiming, answerSize, noteSize
+            umbChip, rainTiming, answerSize, noteSize,
+            quiet = umb?.level == Rules.UmbrellaLevel.NONE
         ))
         addAnswer(answerChip(
             advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART,
-            "日焼け止め", sunChip, answerSizeSp = answerSize
+            "日焼け止め", sunChip, answerSizeSp = answerSize,
+            quiet = advice.uvMax?.let { it < 3.0 } == true
         ))
         col.addView(answers)
         intro.add(answers)
