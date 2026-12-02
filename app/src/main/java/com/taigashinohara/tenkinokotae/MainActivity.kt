@@ -2212,7 +2212,9 @@ class MainActivity : Activity() {
             text = "${city().name} ▾"
             textSize = 14f; setTextColor(sub); skyHaloSmall(this)
             minHeight = dp(48); gravity = Gravity.CENTER
-            background = ghostBg(24)
+            // Same face as Settings' city chips: a visible edge says
+            // "this is a button" (the ghost face is transparent at rest).
+            background = chipGhostBg()
             contentDescription = "地点を変更、${city().name}"
             isFocusable = true
             setOnClickListener { showScreen(2) }
