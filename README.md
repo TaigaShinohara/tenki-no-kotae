@@ -20,6 +20,10 @@
   needed, a day-over-day feel change of 6 °C or more (colder or warmer), extreme
   heat or cold, otherwise a plain face. Hairstyles follow the weather and are no
   longer picked by hand.
+- Dress-up: the weather decides the shape of the clothes; you choose only the
+  colour and pattern of the outermost garment (standard or four presets) and the
+  muffler. Choices are compared as pictures, and the preview is drawn exactly as
+  Home draws today's person.
 - A resizable home screen widget with the outing date and forecast acquisition time. Installed widgets share a network-constrained refresh every three hours.
 - A built-in appearance test screen (Settings) to preview every part combination
 - Data: Open-Meteo, with automatic fallback to MET Norway

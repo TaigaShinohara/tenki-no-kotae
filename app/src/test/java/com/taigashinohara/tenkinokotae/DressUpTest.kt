@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
 import android.widget.ImageView
-import android.widget.Spinner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,44 +72,84 @@ class DressUpTest {
         }
     }
 
-    @Test fun eachDesignKeepsSevenDistinctWeatherCutsAtBothDisplaySizesAndInEveryPose() {
-        val designs = DressTop.entries.filter { it != DressTop.AUTO }
-        val poses = listOf(PersonHeld.NONE, PersonHeld.FOLDED, PersonHeld.OPEN)
-        val evidence = System.getProperty("tenki.figure.audit").orEmpty()
-        for ((width, height) in listOf(132 to 200, 52 to 104)) {
-            for (pose in poses) {
-                val sheet = Bitmap.createBitmap(width * 7, height * designs.size, Bitmap.Config.ARGB_8888)
-                val sheetCanvas = Canvas(sheet)
-                val designImages = List(7) { mutableSetOf<Int>() }
-                for ((row, design) in designs.withIndex()) {
-                    val silhouettes = mutableSetOf<Int>()
-                    for (rank in 0..6) {
-                        // Hold the pose, hair and accessories constant, so distinct pictures
-                        // must come from the clothing and not from gloves, hats or a scarf.
-                        val base = PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, 0.0).copy(
-                            held = pose, neck = PersonNeck.NONE, mittens = false, shiver = false, sweat = false
-                        )
-                        val portrait = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        PersonComposer.draw(Canvas(portrait), app, DressUp(design).wear(base),
-                            0f, 0f, width.toFloat(), height.toFloat())
-                        val pixels = IntArray(width * height)
-                        portrait.getPixels(pixels, 0, width, 0, 0, width, height)
-                        assertTrue("Designs look identical: $design/$rank/$pose", designImages[rank].add(pixels.contentHashCode()))
-                        // Limit the silhouette check to the torso, so shorts vs trousers or
-                        // a different shoe cannot make two otherwise identical cuts pass.
-                        val contour = (height * 44 / 100 until height * 74 / 100).map { y ->
-                            (width / 8 until width * 7 / 8).count { x -> Color.alpha(pixels[y * width + x]) >= 128 }
-                        }
-                        assertTrue("Missing or repeated silhouette: $design/$rank/$pose/$width", silhouettes.add(contour.hashCode()))
-                        sheetCanvas.drawBitmap(portrait, (width * rank).toFloat(), (height * row).toFloat(), null)
-                        portrait.recycle()
-                    }
-                }
-                if (evidence.isNotEmpty()) {
-                    val file = java.io.File(evidence, "wardrobe-${width}x${height}-$pose.png")
-                    file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
-                sheet.recycle()
+    /** 原寸（1座標 = 1px）で描き、鼻を x=0 とする人物の座標で読む。 */
+    private class Portrait(val bitmap: Bitmap, private val left: Int, private val top: Int) {
+        fun at(x: Int, y: Int) = bitmap.getPixel(left + x, top + y)
+        fun opaque(x: Int, y: Int) = Color.alpha(at(x, y)) >= 128
+    }
+
+    private fun portrait(spec: PersonSpec): Portrait {
+        val above = PersonComposer.headroom(spec).toInt()
+        val half = if (spec.held == PersonHeld.OPEN || spec.held == PersonHeld.PARASOL) {
+            if (spec.mood == PersonMood.WIND) 420 else 327
+        } else if (spec.held == PersonHeld.UCHIWA) 316 else 235
+        // 状態の髪が横や上にはみ出す姿は、比較する2枚が同じ大きさになればよい。
+        val width = half * 2 + 12
+        val height = 1024 + above + 12
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        PersonComposer.draw(Canvas(bitmap), app, spec, 0f, 0f, width.toFloat(), height.toFloat())
+        return Portrait(bitmap, width / 2, above + 6)
+    }
+
+    private fun plain(rank: Int, held: PersonHeld = PersonHeld.NONE) =
+        PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, 0.0).copy(held = held)
+
+    private val designs = DressTop.entries.filter { it != DressTop.AUTO }
+
+    @Test fun aDesignNeverChangesTheShapeTheWeatherChose() {
+        for (rank in 0..6) for (held in PersonHeld.entries) for (mood in PersonMood.entries) {
+            val spec = plain(rank, held).copy(mood = mood)
+            val standard = portrait(spec).bitmap
+            val a = IntArray(standard.width * standard.height)
+            standard.getPixels(a, 0, standard.width, 0, 0, standard.width, standard.height)
+            for (design in designs) {
+                val dyed = portrait(spec.copy(top = design)).bitmap
+                val b = IntArray(a.size)
+                dyed.getPixels(b, 0, dyed.width, 0, 0, dyed.width, dyed.height)
+                var different = 0
+                for (i in a.indices) if ((Color.alpha(a[i]) >= 128) != (Color.alpha(b[i]) >= 128)) different++
+                assertEquals("Shape changed: $design/$rank/$held/$mood", 0, different)
+                assertFalse("Design is invisible: $design/$rank/$held/$mood", standard.sameAs(dyed))
+                dyed.recycle()
+            }
+            standard.recycle()
+        }
+    }
+
+    @Test fun theChosenColourIsTheSameColourOnEveryGarment() {
+        for (design in designs) for (rank in 0..6) {
+            val picture = portrait(plain(rank).copy(top = design))
+            // 胴の範囲で、選んだ色そのものの画素を数える（陰や色味の置き換えは数えない）。
+            var chosen = 0
+            for (y in 340..640) for (x in -150..150) if (picture.at(x, y) == design.color) chosen++
+            assertTrue("$design at rank $rank shows only $chosen px of its colour", chosen > 4000)
+        }
+    }
+
+    @Test fun theRaisedArmKeepsItsWidthAndTheChosenSleeve() {
+        for (rank in 0..6) {
+            val picture = portrait(plain(rank, PersonHeld.OPEN).copy(top = DressTop.SAGE))
+            // ひじの下を縦に切った太さ。輪郭線だけに崩れると塗りが残らない。
+            val fill = (440..560).count { y ->
+                picture.opaque(135, y) && Color.red(picture.at(135, y)) > 80 && Color.green(picture.at(135, y)) > 80
+            }
+            assertTrue("Thin raised arm at rank $rank: $fill px", fill >= 24)
+            // 肩から上腕にかけては、半袖でも長袖でも選んだ色の袖がある。
+            val sleeve = (370..470).sumOf { y -> (90..140).count { x -> picture.at(x, y) == DressTop.SAGE.color } }
+            assertTrue("Missing sleeve at rank $rank: $sleeve px", sleeve > 500)
+        }
+    }
+
+    @Test fun anUmbrellaDoesNotCutTheCoatHem() {
+        for (design in DressTop.entries) {
+            val resting = portrait(plain(4).copy(top = design))
+            val holding = portrait(plain(4, PersonHeld.OPEN).copy(top = design))
+            fun edge(picture: Portrait, y: Int) = (180 downTo 0).first { picture.opaque(it, y) }
+            for (y in 645..750) {
+                assertTrue("$design: right hem cut at y=$y", edge(holding, y) >= edge(resting, y) - 3)
+                // 裾の内側に穴が無い。
+                val hole = (60..edge(holding, y) - 4).count { !holding.opaque(it, y) }
+                assertTrue("$design: $hole px hole in the skirt at y=$y", hole <= 3)
             }
         }
     }
@@ -198,6 +237,9 @@ class DressUpTest {
         }
     }
 
+    private fun previewOf(root: android.view.View) = ScreenshotSupport.allViews(root)
+        .filterIsInstance<PersonView>().single { it.contentDescription == "ホームの今日の人のプレビュー" }
+
     @Test fun dressUpIsAccessibleBeforeTheFirstForecastArrives() {
         ScreenshotSupport.repinClock()
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -208,9 +250,17 @@ class DressUpTest {
         controller.start().resume().visible()
         ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
-        val controls = ScreenshotSupport.allViews(dialog.window!!.decorView)
-        assertEquals(2, controls.filterIsInstance<Spinner>().size)
-        assertEquals(DressHair.ORIGINAL, controls.filterIsInstance<PersonView>().single().spec.visibleHair)
+        shadowOf(Looper.getMainLooper()).idle()
+        val decorDialog = dialog.window!!.decorView
+        val names = DressTop.entries.map { "服、${it.label}" } + DressScarf.entries.map { "マフラー、${it.label}" }
+        val min = (48 * app.resources.displayMetrics.density).toInt()
+        for (name in names) {
+            val tile = ScreenshotSupport.findByContentDescription(decorDialog, name)
+            assertTrue("Missing choice: $name", tile != null && tile.isClickable && tile.isFocusable)
+            assertTrue("$name is ${tile!!.width}x${tile.height}", tile.width >= min && tile.height >= min)
+        }
+        assertTrue(ScreenshotSupport.findByContentDescription(decorDialog, "服、標準")!!.isSelected)
+        assertEquals(DressHair.ORIGINAL, previewOf(decorDialog).spec.visibleHair)
 
         ScreenshotSupport.awaitSettled(activity)
         dialog.dismiss()
@@ -234,17 +284,21 @@ class DressUpTest {
         val first = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = first.get()
         ScreenshotSupport.awaitSettled(activity)
+        val homeBefore = ScreenshotSupport.allViews(activity.window.decorView).filterIsInstance<PersonView>().single().spec
         val initial = widgetImage()
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
         ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         val dialogViews = ScreenshotSupport.allViews(dialog.window!!.decorView)
-        val pickers = dialogViews.filterIsInstance<Spinner>()
-        val preview = dialogViews.filterIsInstance<PersonView>().single()
-        pickers[0].setSelection(DressTop.CABLE.ordinal)
-        pickers[1].setSelection(DressScarf.BERRY.ordinal)
-        assertEquals(2, pickers.size)
+        val preview = previewOf(dialog.window!!.decorView)
+        // プレビューはホームの人物と同じ姿。
+        assertEquals(homeBefore, preview.spec)
+        fun choose(name: String) = dialogViews.first { it.contentDescription == name }.performClick()
+        choose("服、${DressTop.CABLE.label}")
+        choose("マフラー、${DressScarf.BERRY.label}")
+        assertTrue(dialogViews.first { it.contentDescription == "服、${DressTop.CABLE.label}" }.isSelected)
+        assertFalse(dialogViews.first { it.contentDescription == "服、標準" }.isSelected)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(PersonHeld.NONE, preview.spec.held)
         assertFalse(preview.spec.sunglasses)
@@ -254,7 +308,7 @@ class DressUpTest {
         assertFalse(initial.sameAs(widgetImage()))
         val selected = DressUp.load(app)
         assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY), selected)
-        pickers[0].setSelection(DressTop.AUTO.ordinal)
+        choose("服、標準")
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(DressUp(scarf = DressScarf.BERRY), DressUp.load(app))
         dialog.dismiss()
