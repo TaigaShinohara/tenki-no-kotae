@@ -113,7 +113,32 @@ private class Figure(
     private val gx = if (umbrella) 177f else 159f
     private val gy = if (umbrella) 441f else 569f
 
+    // The pose prototypes cover only the plain empty-handed portrait.
+    private val posable = !winter && spec.top == DressTop.AUTO && spec.held == PersonHeld.NONE
+
     fun draw() {
+        if (spec.mood == PersonMood.WIND && posable) braced() else figure()
+    }
+
+    /** Feet planted wide, body leaning into a wind from the left. Skew keeps the soles flat. */
+    private fun braced() {
+        val hip = 660f
+        fun sheared(lean: Float, region: Path) = saved {
+            canvas.translate(0f, hip)
+            canvas.skew(lean, 0f)
+            canvas.translate(0f, -hip)
+            canvas.clipPath(region)
+            figure()
+        }
+        // The crotch opens as the legs part.
+        fill(path { moveTo(-6f, hip - 4f); lineTo(6f, hip - 4f); lineTo(0f, 684f); close() },
+            0xff202361.toInt())
+        sheared(-0.17f, path { addRect(-260f, hip, 0.5f, 1040f, Path.Direction.CW) })
+        sheared(0.17f, path { addRect(-0.5f, hip, 260f, 1040f, Path.Direction.CW) })
+        sheared(0.08f, path { addRect(-420f, -200f, 420f, hip + 1f, Path.Direction.CW) })
+    }
+
+    private fun figure() {
         if (umbrella) umbrella()
         if (bareHead != null) {
             val hair = spec.visibleHair
@@ -133,21 +158,28 @@ private class Figure(
             dressBody(source)
         } else if (winter) {
             winterBody(source)
+        } else if (spec.mood == PersonMood.PRESSURE && posable) {
+            // Cut both resting arms away; the raised ones are drawn over the face below.
+            saved {
+                for (side in listOf(-1f, 1f)) {
+                    canvas.clipOutPath(innerArmCut(side))
+                    // The resting fingertips reach a little inside the seam.
+                    canvas.clipOutRect(minOf(side * 85f, side * 150f), cut.hem, maxOf(side * 85f, side * 150f), 692f)
+                }
+                portrait(source)
+            }
+            for (side in listOf(-1f, 1f)) {
+                stroke(path { moveTo(side * (cut.seam - 8), 431f); quadTo(side * cut.seam, 530f, side * cut.seam, cut.hem - 5f) }, ink, 6f)
+                // The trouser edge the resting hand used to cover.
+                stroke(path { moveTo(side * 83f, 642f); lineTo(side * 85.5f, 702f) }, ink, 6f)
+            }
         } else if (spec.held == PersonHeld.NONE) {
             portrait(source)
         } else {
             arm(raised = true)
             saved {
                 // Preserve the flared skirt of the overcoat below the fist.
-                canvas.clipOutPath(Path().apply {
-                    moveTo(103f, 366f)
-                    quadTo(cut.seam - 4, 395f, cut.seam - 8, 430f)
-                    quadTo(cut.seam, 520f, cut.seam, cut.hem)
-                    lineTo(cut.seam + cut.flare, 690f)
-                    lineTo(260f, 690f)
-                    lineTo(260f, 366f)
-                    close()
-                })
+                canvas.clipOutPath(innerArmCut(1f))
                 portrait(source)
             }
             // Restore the side seam that used to be the inside outline of the resting arm.
@@ -156,6 +188,7 @@ private class Figure(
         neck()
         headwear()
         face()
+        if (spec.mood == PersonMood.PRESSURE && posable) holdHead()
         if (spec.held != PersonHeld.NONE) {
             when (spec.held) {
                 PersonHeld.UCHIWA -> fan()
@@ -191,6 +224,47 @@ private class Figure(
         paint.style = Paint.Style.FILL
         paint.color = android.graphics.Color.WHITE
         canvas.drawBitmap(img, src, RectF(x, y, x + w, y + h), paint)
+    }
+
+    /** Everything outside the torso seam on one side (1 = the viewer's right). */
+    private fun innerArmCut(side: Float) = Path().apply {
+        moveTo(side * 103f, 366f)
+        quadTo(side * (cut.seam - 4), 395f, side * (cut.seam - 8), 430f)
+        quadTo(side * cut.seam, 520f, side * cut.seam, cut.hem)
+        lineTo(side * (cut.seam + cut.flare), 690f)
+        lineTo(side * 260f, 690f)
+        lineTo(side * 260f, 366f)
+        close()
+    }
+
+    /** Both hands pressed to the temples, elbows out. */
+    private fun holdHead() {
+        for (side in listOf(-1f, 1f)) saved {
+            canvas.scale(side, 1f)
+            val arm = path {
+                moveTo(62f, 392f)
+                cubicTo(105f, 405f, 140f, 485f, 160f, 450f)
+                cubicTo(178f, 415f, 125f, 310f, 92f, 238f)
+            }
+            val sleeve = if (cut == Cut.TEE) skin else cut.sleeve
+            stroke(arm, ink, 45f)
+            stroke(arm, sleeve, 35f)
+            if (cut == Cut.TEE) {
+                val short = path { moveTo(62f, 392f); quadTo(92f, 400f, 113f, 428f) }
+                stroke(short, ink, 50f)
+                stroke(short, cut.sleeve, 40f)
+            }
+            // Open the sleeve into the shoulder: no round cap drawn across the chest.
+            paint.style = Paint.Style.FILL
+            paint.color = cut.sleeve
+            canvas.drawCircle(60f, 391f, 23.5f, paint)
+            saved {
+                canvas.translate(80f, 210f)
+                canvas.rotate(-22f)
+                canvas.scale(1.4f, 1.4f)
+                hand(0f, 0f, gripping = false)
+            }
+        }
     }
 
     private fun originalPortrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
@@ -704,8 +778,40 @@ private class Figure(
 
     private fun face() {
         val y = if (rain) 222f else 220f
+        if (spec.mood != PersonMood.NONE) expression()
         if (spec.mask) image(bitmap(R.drawable.prop_mask), -78f, y + 14, 156f, 73f)
         if (spec.sunglasses) image(bitmap(R.drawable.prop_sunglasses), -83f, y - 31, 166f, 63f)
+    }
+
+    /** Paint over the portrait's dot eyes and mouth, then draw the state's face. */
+    private fun expression() {
+        // The gale head sits a little further right than the original one.
+        val dx = if (spec.visibleHair == DressHair.GALE) 1f else 0f
+        for ((x, y) in listOf(-35f to 223f, 35f to 223f, 0f to 267f)) {
+            paint.style = Paint.Style.FILL
+            paint.color = 0xffc2e9fb.toInt()
+            canvas.drawOval(RectF(dx + x - 17f, y - 13f, dx + x + 17f, y + 13f), paint)
+        }
+        for (side in listOf(-1f, 1f)) saved {
+            canvas.translate(dx + side * 35f, 223f)
+            canvas.scale(side, 1f)
+            if (spec.mood == PersonMood.PRESSURE) {
+                // Heavy lids over half a pupil, drooping toward the outside.
+                fill(path { moveTo(-10f, 0f); quadTo(-8f, 13f, 1f, 13f); quadTo(10f, 13f, 11f, 3f); close() }, ink)
+                stroke(path { moveTo(-18f, -2f); lineTo(18f, 4f) }, ink, 7f)
+            } else {
+                // Screwed shut against the wind: > <
+                stroke(path { moveTo(14f, -11f); lineTo(-11f, 1f); lineTo(14f, 10f) }, ink, 7f)
+            }
+        }
+        if (spec.mood == PersonMood.PRESSURE) {
+            stroke(path { moveTo(dx - 17f, 272f); quadTo(dx - 8f, 261f, dx, 267f); quadTo(dx + 8f, 273f, dx + 17f, 264f) }, ink, 6f)
+        } else {
+            // Clenched teeth.
+            val mouth = path { addRoundRect(dx - 18f, 259f, dx + 18f, 277f, 7f, 7f, Path.Direction.CW) }
+            fill(mouth, 0xfffafbfc.toInt(), 5f)
+            stroke(path { moveTo(dx - 15f, 268f); lineTo(dx + 15f, 268f) }, ink, 3f)
+        }
     }
 
     private fun umbrella() {
