@@ -25,7 +25,9 @@
   muffler. Choices are compared as pictures, and the preview is drawn exactly as
   Home draws today's person.
 - A resizable home screen widget with the outing date and forecast acquisition time. Installed widgets share a network-constrained refresh every three hours.
-- A built-in appearance test screen (Settings) to preview every part combination
+- A hidden appearance test screen for development (long-press the version line at
+  the bottom of Settings) to preview outfit, head, face, neck and held-item parts.
+  It does not cover the weather mood states
 - Data: Open-Meteo, with automatic fallback to MET Norway
 
 ## Tech

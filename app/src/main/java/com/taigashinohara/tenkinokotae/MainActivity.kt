@@ -1867,6 +1867,11 @@ class MainActivity : Activity() {
     /** The headline intro's size (「昨日より」, v0.1.46). */
     private val INTRO_SIZE_SP = 22f
 
+    /** 全身が収まらない画面で、大見出し2つに掛ける縮小率（それでも画面で最も大きい）。 */
+    private val COMPACT_HEADLINE_SCALE = 0.7f
+    private val COMPACT_INTRO_SIZE_SP = 15f
+    private val COMPACT_MAX_FONT_SCALE = 1.5f
+
     /**
      * Breaks one sentence into two lines at a phrase boundary: the
      * split that best balances the two halves' measured widths,
@@ -2329,6 +2334,18 @@ class MainActivity : Activity() {
         // fresh data has just arrived (stageIn below).
         val intro = mutableListOf<View>()
 
+        // 全身が収まらないときに順に詰める手順（HomeScrollView が使う）。
+        val tighten = mutableListOf<() -> Unit>()
+        val shrinkIcons = mutableListOf<() -> Unit>()
+        val shrinkHeadlines = mutableListOf<() -> Unit>()
+        val dropIcons = mutableListOf<() -> Unit>()
+        fun View.topPadding(value: Int) = setPadding(paddingLeft, dp(value), paddingRight, paddingBottom)
+        fun TextView.shrink(sizeSp: Float) {
+            val small = sizeSp * COMPACT_HEADLINE_SCALE
+            textSize = small
+            if (fontScale() <= 1f) lineHeight = dp((small * 1.22f).toInt())
+        }
+
         // ---- headline block (v0.1.46): the day-over-day diff is the
         // screen's largest text and the pressure the second largest,
         // per the user's word (「まずは昨日より暑いか寒いか。気圧は
@@ -2350,6 +2367,8 @@ class MainActivity : Activity() {
             setTextColor(sub)
             setPadding(0, dp(HEADER_GAP_DP.toInt()), 0, 0)
             skyHaloSmall(this)
+            tighten.add { topPadding(0) }
+            dropIcons.add { textSize = 14f }
         })
         val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
         // The diff headline: the comparison against the base day,
@@ -2372,6 +2391,8 @@ class MainActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
             setPadding(0, dp(8), 0, 0)
             skyHalo(this)
+            tighten.add { topPadding(0) }
+            dropIcons.add { textSize = COMPACT_INTRO_SIZE_SP }
         })
         headlineGroup.addView(TextView(this).apply {
             text = diffFit.text
@@ -2383,6 +2404,8 @@ class MainActivity : Activity() {
             if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             if (fontScale() <= 1f) lineHeight = dp((diffFit.sizeSp * 1.22f).toInt())
             skyHalo(this)
+            tighten.add { topPadding(0) }
+            shrinkHeadlines.add { shrink(diffFit.sizeSp) }
         })
         val pressureFit = fitHeadline(
             "気圧 ${pres.headline}", PRESSURE_SIZE_MAX_SP, PRESSURE_SIZE_MIN_SP
@@ -2396,6 +2419,8 @@ class MainActivity : Activity() {
             if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             if (fontScale() <= 1f) lineHeight = dp((pressureFit.sizeSp * 1.22f).toInt())
             skyHalo(this)
+            tighten.add { topPadding(0) }
+            shrinkHeadlines.add { shrink(pressureFit.sizeSp) }
         })
         // The 体調のひとこと stays at the top on the days the
         // sensitivity surfaces it (the v0.1.44 request), now as a
@@ -2407,6 +2432,7 @@ class MainActivity : Activity() {
         if (pressureNote.isNotEmpty()) {
             val noteRow = smallLine(pressureIcon(pres), "気圧", pressureNote, ink)
             noteRow.setPadding(0, dp(6), 0, 0)
+            tighten.add { noteRow.topPadding(0) }
             headlineGroup.addView(noteRow)
         }
         if (advice.clothingPartial) {
@@ -2416,6 +2442,7 @@ class MainActivity : Activity() {
                 setTextColor(sub)
                 setPadding(0, dp(6), 0, 0)
                 skyHaloSmall(this)
+                tighten.add { topPadding(0) }
             })
         }
         gapNoteText?.let { note ->
@@ -2431,6 +2458,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(8), 0, 0)
                 if (fontScale() <= 1f) lineHeight = dp(26)
                 skyHalo(this)
+                tighten.add { topPadding(2) }
             })
         }
         col.addView(headlineGroup)
@@ -2495,6 +2523,22 @@ class MainActivity : Activity() {
             val params = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             if (answers.childCount > 0) params.leftMargin = dp(8)
             answers.addView(card, params)
+            val box = card as LinearLayout
+            val label = box.getChildAt(1)
+            tighten.add {
+                box.minimumHeight = 0
+                box.setPadding(box.paddingLeft, dp(4), box.paddingRight, dp(4))
+                label.topPadding(1)
+            }
+            shrinkIcons.add {
+                val icon = box.getChildAt(0)
+                icon.layoutParams = icon.layoutParams.apply { width = dp(18); height = dp(18) }
+            }
+            // 最後の手段。答えは文字で読めるので、飾りのアイコンを外す。
+            dropIcons.add {
+                box.getChildAt(0).visibility = View.GONE
+                box.setPadding(box.paddingLeft, 0, box.paddingRight, dp(2))
+            }
         }
         addAnswer(answerChip(
             clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART,
@@ -2513,6 +2557,8 @@ class MainActivity : Activity() {
             quiet = advice.uvMax?.let { it < 3.0 } == true
         ))
         col.addView(answers)
+        tighten.add { answers.topPadding(2) }
+        dropIcons.add { answers.topPadding(0) }
         intro.add(answers)
         advice.returnContrast?.let { col.addView(smallLine(IconKind.MOON, "帰宅時", it, ink)) }
 
@@ -2566,6 +2612,7 @@ class MainActivity : Activity() {
             )
         )
         intro.add(personRow)
+        var figureEnd: View = personRow
         if (showParasol) {
             col.addView(TextView(this).apply {
                 text = "日差し対策の日傘"
@@ -2574,7 +2621,7 @@ class MainActivity : Activity() {
                 setTextColor(sub)
                 skyHaloSmall(this)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            })
+            }.also { figureEnd = it })
         }
 
         // ---- the open sky, below the person ----
@@ -2641,7 +2688,20 @@ class MainActivity : Activity() {
         col.addView(lines)
         intro.add(lines)
 
-        page.addView(scrollOf(col).apply {
+        val homeScroll = HomeScrollView(
+            this, col, person, figureEnd,
+            if (weatherPerson == null) null else personH,
+            PersonFigure.padTopRatio(personSpec),
+            // 特大の文字（1.5倍以上）は詰めても入りきらないので、
+            // 利用者が選んだ大きさのままスクロールで見せる。
+            if (fontScale() < COMPACT_MAX_FONT_SCALE) {
+                listOf(tighten, shrinkIcons, shrinkHeadlines, dropIcons)
+            } else {
+                emptyList()
+            }
+        )
+        page.addView(homeScroll.apply {
+            addView(col)
             isFillViewport = true
             tag = "home-scroll"
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -3541,7 +3601,6 @@ class MainActivity : Activity() {
      * value changes (v0.1.5): its job is 申告, and the control itself
      * shows the new state.
      */
-    private var developerExpanded = false
     private var settingsAnchor: String? = null
     private var settingsAnnouncement: String? = null
 
@@ -3635,10 +3694,6 @@ class MainActivity : Activity() {
             )
         }))
 
-        col.addView(disclosure("開発者向け", developerExpanded, { developerExpanded = it }) {
-            sectionCard(primaryButton("見た目テストを開く") { showPersonTest() })
-        })
-
         // Footer carries the version only (v0.1.7): the two attribution
         // lines duplicated the Detail screen, which keeps the active
         // source's attribution directly under the data it describes —
@@ -3649,6 +3704,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
             skyHaloSmall(this)
+            // 見た目テストの隠し入口: 版表示の長押し。
+            tag = "version"
+            minHeight = dp(72)
+            setOnLongClickListener { showPersonTest(); true }
         })
         content.removeAllViews()
         val scroller = scrollOf(col).apply { tag = "settings-scroll" }
@@ -3734,40 +3793,55 @@ class MainActivity : Activity() {
             col.addView(sectionCard(segmentedControl(labels, selected, onSelect = onSelect)))
         }
 
+        /** 項目が多いときは [perRow] 個ずつに分け、1枚のカードに積む。 */
+        fun controlRows(labels: List<String>, perRow: Int, selected: Int, onSelect: (Int) -> Unit) {
+            val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            labels.chunked(perRow).forEachIndexed { row, part ->
+                val start = row * perRow
+                rows.addView(
+                    segmentedControl(part, selected - start) { onSelect(start + it) },
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { if (row > 0) topMargin = dp(8) }
+                )
+            }
+            col.addView(sectionCard(rows))
+        }
+
         label("空の時刻")
         control(listOf("現在", "昼", "夕方", "夜"), testSky) {
             testSky = it; showPersonTest()
         }
 
         label("服装")
-        col.addView(sectionDesc("自動・ランク0（暑い）〜6（寒い）"))
-        control(
-            listOf("自動", "0", "1", "2", "3", "4", "5", "6"),
-            testOutfit + 1
+        col.addView(sectionDesc("暑い日の服から寒い日の服の順"))
+        controlRows(
+            listOf("自動", "半袖T", "長袖シャツ", "カーディガン", "薄手アウター", "コート", "冬コート", "ダウン"),
+            2, testOutfit + 1
         ) { testOutfit = it - 1; showPersonTest() }
 
         label("頭")
-        control(listOf("自動", "なし", "帽子", "ニット帽"), testHead + 1) {
+        controlRows(listOf("自動", "なし", "帽子", "ニット帽"), 2, testHead + 1) {
             testHead = it - 1; showPersonTest()
         }
 
         label("顔")
-        control(listOf("自動", "なし", "マスクあり"), testMask + 1) {
+        controlRows(listOf("自動", "なし", "マスクあり"), 2, testMask + 1) {
             testMask = it - 1; showPersonTest()
         }
-        control(listOf("自動", "なし", "サングラスあり"), testSung + 1) {
+        controlRows(listOf("自動", "なし", "サングラスあり"), 2, testSung + 1) {
             testSung = it - 1; showPersonTest()
         }
 
         label("首")
-        control(listOf("自動", "なし", "マフラー", "タオル"), testNeck + 1) {
+        controlRows(listOf("自動", "なし", "マフラー", "タオル"), 2, testNeck + 1) {
             testNeck = it - 1; showPersonTest()
         }
 
         label("持ち物")
-        control(
+        controlRows(
             listOf("自動", "なし", "傘", "折りたたみ", "日傘", "うちわ"),
-            testHeld + 1
+            2, testHeld + 1
         ) { testHeld = it - 1; showPersonTest() }
 
         val back = primaryButton("設定にもどる") { showScreen(2) }

@@ -217,11 +217,8 @@ class MainActivityScreenshotTest {
     fun personTest_figurePlayground() {
         val activity = launch()
         clickTab(activity, "設定")
-        ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け")!!.performClick()
-        val open = ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く")
-        assertNotNull("person-test entry button not found", open)
         ScreenshotSupport.repinClock() // showPersonTest re-bakes the sky too
-        open!!.performClick()
+        activity.window.decorView.findViewWithTag<android.view.View>("version").performLongClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(
             "person test should host the PersonView figure",

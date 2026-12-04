@@ -113,11 +113,13 @@ class MainActivityNavigationTest {
         val activity = launch()
         clickTab(activity, "設定")
         assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "服を選ぶ"))
+        // 利用者向けの入口は無い。版表示の長押しだけが隠し入口。
         assertNull(ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く"))
-        ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け")!!.performClick()
-        val open = ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く")
-        assertNotNull(open)
-        open!!.performClick()
+        assertNull(ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け"))
+        val version = activity.window.decorView.findViewWithTag<android.view.View>("version")
+        version.performClick()
+        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "地点"))
+        version.performLongClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(
             "person test should host the figure",
@@ -126,9 +128,15 @@ class MainActivityNavigationTest {
         val decor = activity.window.decorView
         assertNotNull(ScreenshotSupport.findByText(decor, "ニット帽"))
         assertNull(ScreenshotSupport.findByText(decor, "雨"))
-        ScreenshotSupport.findByText(decor, "3")!!.performClick()
+        ScreenshotSupport.findByText(decor, "薄手アウター")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(ScreenshotSupport.findByText(decor, "ニット帽"))
+        ScreenshotSupport.drawToBitmap(decor)
+        for (label in listOf("自動", "長袖シャツ", "カーディガン", "サングラスあり", "折りたたみ")) {
+            for (option in ScreenshotSupport.textViews(decor).filter { it.text.toString() == label }) {
+                org.junit.Assert.assertEquals("$label must stay on one line", 1, option.lineCount)
+            }
+        }
         val back = ScreenshotSupport.findByText(activity.window.decorView, "設定にもどる")
         assertNotNull("person test should offer a way back", back)
         back!!.performClick()
@@ -143,12 +151,11 @@ class MainActivityNavigationTest {
     fun manualNeckChoiceIsVisibleOnWinterCoats() {
         val decor = launch().window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
-        ScreenshotSupport.findByContentDescription(decor, "開発者向け")!!.performClick()
-        ScreenshotSupport.findByText(decor, "見た目テストを開く")!!.performClick()
-        for (outfit in listOf("5", "6")) {
+        decor.findViewWithTag<android.view.View>("version").performLongClick()
+        for (outfit in listOf("冬コート", "ダウン")) {
             ScreenshotSupport.findByText(decor, outfit)!!.performClick()
             val pictures = listOf("なし", "マフラー", "タオル").map { choice ->
-                val neckControls = ScreenshotSupport.findByText(decor, "タオル")!!.parent as android.view.ViewGroup
+                val neckControls = ScreenshotSupport.findByText(decor, "タオル")!!.parent.parent as android.view.ViewGroup
                 ScreenshotSupport.findByText(neckControls, choice)!!.performClick()
                 shadowOf(Looper.getMainLooper()).idle()
                 val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
