@@ -92,6 +92,12 @@ class PersonFigureScreenshotTest {
     }
 
     @Test
+    fun rainUmbrella_open_rank4() {
+        // 傘を持つ腕の側でも、コートの裾の広がりが欠けない。
+        render(PersonFigure.spec(4, Rules.UmbrellaLevel.NEED, uvMax = 1.0), "figure_rain_rank4.png")
+    }
+
+    @Test
     fun raincoatAsset_rank3() {
         // Not worn automatically; the drawing code stays covered.
         render(PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, uvMax = 1.0).copy(raincoat = true),

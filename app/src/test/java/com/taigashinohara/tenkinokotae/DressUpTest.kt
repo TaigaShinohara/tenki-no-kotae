@@ -272,8 +272,9 @@ class DressUpTest {
         val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
         MainActivity.nowMillis = { now }
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        // 画面が始める実通信の結果で上書きされないよう、依頼時刻を1ms先にする。傘も帽子もない曇りの日。
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
-            ScreenshotSupport.onDate(ScreenshotSupport.sunnyCacheJson(), today), now, now)
+            ScreenshotSupport.onDate(ScreenshotSupport.cloudyCacheJson(), today), now + 1, now)
         val manager = AppWidgetManager.getInstance(app)
         val widget = shadowOf(manager)
         val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
