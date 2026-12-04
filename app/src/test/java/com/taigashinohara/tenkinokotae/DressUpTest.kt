@@ -38,13 +38,14 @@ class DressUpTest {
         val rain = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0)
         assertEquals(winter, DressUp().wear(winter))
         assertEquals(rain, DressUp().wear(rain))
-        assertTrue(DressUp(scarf = DressScarf.MILK).wear(rain).wearsRaincoat)
+        assertEquals(PersonNeck.NONE, DressUp(scarf = DressScarf.MILK).wear(rain).neck)
+        assertEquals(DressScarf.MILK, DressUp(scarf = DressScarf.MILK).wear(winter).scarf)
         val custom = DressUp(top = DressTop.SAGE).wear(winter)
         assertTrue(custom.mittens && custom.shiver && custom.visibleHead == PersonHead.KNITCAP)
         assertEquals(PersonNeck.MUFFLER, custom.neck)
         assertEquals(PersonNeck.NONE, DressUp(scarf = DressScarf.NONE).wear(winter).neck)
         val wet = DressUp(DressTop.QUILT, DressScarf.BERRY).wear(rain)
-        assertTrue(wet.wearsRaincoat)
+        assertEquals(PersonNeck.NONE, wet.neck)
         assertEquals(PersonHeld.OPEN, wet.held)
         app.getSharedPreferences("person_dress_up", 0).edit()
             .putString("top", "old_id").putString("scarf", DressScarf.SKY.name).apply()
@@ -55,7 +56,8 @@ class DressUpTest {
         val pixels = IntArray(192 * 384)
         val bitmap = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 0.0)
+        // A cold day, the only kind that shows a chosen muffler.
+        val base = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 0.0)
         for (held in PersonHeld.entries) {
             val images = mutableSetOf<Int>()
             for (top in DressTop.entries.filter { it != DressTop.AUTO }) {
@@ -133,7 +135,7 @@ class DressUpTest {
     }
 
     @Test fun customDesignLeavesTheRaincoatAndItsHoodInPlace() {
-        val rain = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0)
+        val rain = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0).copy(raincoat = true)
         fun render(spec: PersonSpec) = Bitmap.createBitmap(132, 200, Bitmap.Config.ARGB_8888).also {
             PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 132f, 200f)
         }
@@ -196,7 +198,7 @@ class DressUpTest {
         val outfits = listOf(
             PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 7.0),
             PersonFigure.spec(6, Rules.UmbrellaLevel.NONE, 0.0, snow = true),
-            PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0)
+            PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0).copy(raincoat = true)
         )
         fun render(spec: PersonSpec) = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888).also {
             PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 192f, 384f)
@@ -289,9 +291,10 @@ class DressUpTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(DressHair.GALE, preview.spec.visibleHair)
         assertEquals(PersonHeld.NONE, preview.spec.held)
-        assertFalse(preview.spec.sunglasses || preview.spec.wearsRaincoat)
+        assertFalse(preview.spec.sunglasses)
         assertEquals(DressTop.CABLE, preview.spec.top)
-        assertEquals(DressScarf.BERRY, preview.spec.scarf)
+        assertEquals(DressScarf.AUTO, preview.spec.scarf)
+        assertFalse(preview.spec.neck == PersonNeck.MUFFLER)
         assertFalse(initial.sameAs(widgetImage()))
         val selected = DressUp.load(app)
         assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY, DressHair.GALE), selected)
@@ -304,8 +307,8 @@ class DressUpTest {
         ScreenshotSupport.awaitSettled(again)
         val home = ScreenshotSupport.allViews(again.window.decorView).filterIsInstance<PersonView>().single()
         assertEquals(DressHair.GALE, home.spec.hair)
-        assertEquals(DressScarf.BERRY, home.spec.scarf)
-        assertTrue(home.contentDescription.contains(DressScarf.BERRY.label))
+        assertEquals(DressScarf.AUTO, home.spec.scarf)
+        assertFalse(home.contentDescription.contains(DressScarf.BERRY.label))
         TenkiWidgetProvider().onUpdate(app, manager, intArrayOf(id))
         assertFalse(initial.sameAs(widgetImage()))
     }

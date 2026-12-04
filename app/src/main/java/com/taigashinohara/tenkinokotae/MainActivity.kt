@@ -893,7 +893,7 @@ class MainActivity : Activity() {
      * persisted — leaving the screen discards them, and they never
      * reach Home or the widget.
      */
-    private var testOutfit = -1 // 0..6 = rank, 7 = raincoat
+    private var testOutfit = -1 // 0..6 = rank
     private var testHead = -1 // 0 = なし, 1 = 帽子, 2 = ニット帽
     private var testMask = -1 // 0 = なし, 1 = あり
     private var testSung = -1 // 0 = なし, 1 = あり
@@ -2513,10 +2513,9 @@ class MainActivity : Activity() {
         if (weatherPerson == null) personRow.visibility = View.GONE
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
-            if (personSpec.top != DressTop.AUTO && !personSpec.wearsRaincoat) append("、").append(personSpec.top.label)
+            if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
             if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
-            if (personSpec.wearsRaincoat) append("、レインコートを着ている")
             when (personSpec.held) {
                 PersonHeld.OPEN -> append("、雨傘を持っている")
                 PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
@@ -3672,7 +3671,7 @@ class MainActivity : Activity() {
         val today = forecast?.day(todayStr())
         val autoRank = today?.let { Rules.clothing(it, feelOffset()).rank } ?: 3
         val auto = previewWeather(today, autoRank)
-        val spec = testSpec(auto, autoRank)
+        val spec = testSpec(auto)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -3721,19 +3720,15 @@ class MainActivity : Activity() {
         }
 
         label("服装")
-        col.addView(sectionDesc("自動・ランク0（暑い）〜6（寒い）・レインコート"))
+        col.addView(sectionDesc("自動・ランク0（暑い）〜6（寒い）"))
         control(
-            listOf("自動", "0", "1", "2", "3", "4", "5", "6", "雨"),
+            listOf("自動", "0", "1", "2", "3", "4", "5", "6"),
             testOutfit + 1
         ) { testOutfit = it - 1; showPersonTest() }
 
         label("頭")
-        if (spec.raincoat) {
-            col.addView(sectionDesc("レインコートのフードをかぶります"))
-        } else {
-            control(listOf("自動", "なし", "帽子", "ニット帽"), testHead + 1) {
-                testHead = it - 1; showPersonTest()
-            }
+        control(listOf("自動", "なし", "帽子", "ニット帽"), testHead + 1) {
+            testHead = it - 1; showPersonTest()
         }
 
         label("顔")
@@ -3777,22 +3772,19 @@ class MainActivity : Activity() {
     }
 
     /** The day's auto spec with the test screen's pinned slots laid over it. */
-    private fun testSpec(auto: PersonSpec, autoRank: Int): PersonSpec {
+    private fun testSpec(auto: PersonSpec): PersonSpec {
         var s = auto
         if (testOutfit >= 0) {
-            val raincoat = testOutfit == 7
-            val r = if (raincoat) autoRank else testOutfit
+            val r = testOutfit
             // The outfit-linked elements are re-derived from the
             // picked outfit (v0.1.20), not inherited from the day's
             // auto spec — a hand-picked summer outfit no longer
-            // keeps the cold day's muffler, and the raincoat keeps
-            // nothing. The neck lands here from the outfit; an
+            // keeps the cold day's muffler. The neck lands here from the outfit; an
             // explicit 首 pin below still wins over it, and putting
             // 首 back to 自動 returns it to the outfit.
-            val linked = PersonFigure.outfitLinked(r, raincoat)
+            val linked = PersonFigure.outfitLinked(r)
             s = s.copy(
                 garment = PersonFigure.garmentOf(r),
-                raincoat = raincoat,
                 neck = linked.neck,
                 mittens = linked.mittens,
                 shiver = linked.shiver,
@@ -3805,7 +3797,7 @@ class MainActivity : Activity() {
                 (s.held == PersonHeld.UCHIWA || s.held == PersonHeld.NONE)
             ) {
                 s = s.copy(
-                    held = if (!raincoat && r == 0) {
+                    held = if (r == 0) {
                         PersonHeld.UCHIWA
                     } else {
                         PersonHeld.NONE

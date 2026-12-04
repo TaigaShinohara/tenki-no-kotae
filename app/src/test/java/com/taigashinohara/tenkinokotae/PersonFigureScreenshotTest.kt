@@ -13,7 +13,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Screenshot tests for the 「今日の人」 figure itself, focused on the
  * umbrella area rebuilt in v0.1.32–v0.1.34 (rain umbrella, parasol,
- * raincoat, uchiwa). Each case renders a [PersonView] at a fixed size
+ * raincoat asset, uchiwa). Each case renders a [PersonView] at a fixed size
  * with native graphics, checks the bitmap is not blank, and compares
  * against the golden in src/test/roborazzi.
  */
@@ -62,8 +62,9 @@ class PersonFigureScreenshotTest {
     @Test
     fun rainUmbrella_rank5WithCap() {
         // The cap must leave the pale fist and the umbrella shaft visible.
+        // Not an automatic combination any more; the layering stays covered.
         val spec = PersonFigure.spec(5, Rules.UmbrellaLevel.NEED, uvMax = 6.0)
-        assertEquals(PersonHead.CAP, spec.visibleHead)
+            .copy(head = PersonHead.CAP, hat = true)
         render(spec, "figure_rain_rank5_cap.png")
     }
 
@@ -84,12 +85,19 @@ class PersonFigureScreenshotTest {
     }
 
     @Test
-    fun raincoat_rank3() {
-        // Ranks 2..4 on a 傘がいる day wear the raincoat outfit.
+    fun rainUmbrella_open_rank3() {
+        // A 傘がいる day keeps the rank's own clothes.
         val spec = PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, uvMax = 1.0)
-        assertEquals(true, spec.raincoat)
+        assertEquals(false, spec.raincoat)
         assertEquals(PersonHeld.OPEN, spec.held)
-        render(spec, "figure_raincoat_rank3.png")
+        render(spec, "figure_rain_rank3.png")
+    }
+
+    @Test
+    fun raincoatAsset_rank3() {
+        // Not worn automatically; the drawing code stays covered.
+        render(PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, uvMax = 1.0).copy(raincoat = true),
+            "figure_raincoat_rank3.png")
     }
 
     @Test
@@ -114,7 +122,7 @@ class PersonFigureScreenshotTest {
 
     @Test
     fun hoodWithScarf() {
-        render(PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0).copy(neck = PersonNeck.MUFFLER),
+        render(PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 1.0).copy(raincoat = true, neck = PersonNeck.MUFFLER),
             "figure_hood_scarf.png")
     }
 }

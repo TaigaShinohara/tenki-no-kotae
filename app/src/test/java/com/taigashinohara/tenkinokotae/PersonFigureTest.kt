@@ -44,7 +44,9 @@ class PersonFigureTest {
         // Rules.sunscreen: 必須 starts at UV 6. The hat follows it.
         assertFalse(spec(0, uvMax = 5.9).hat)
         assertTrue(spec(0, uvMax = 6.0).hat)
-        assertTrue(spec(0, uvMax = 8.0).hat)
+        assertTrue(spec(0, uvMax = 7.9).hat)
+        // From UV 8 the parasol replaces the hat.
+        assertFalse(spec(0, uvMax = 8.0).hat)
     }
 
     @Test fun shiver_onlyOnColdRanks() {
@@ -72,7 +74,8 @@ class PersonFigureTest {
         val s = spec(0, Rules.UmbrellaLevel.NONE, uvMax = 9.0)
         assertEquals(PersonGarment.TEE_SHORTS, s.garment)
         assertTrue(s.sweat)
-        assertTrue(s.hat)
+        assertEquals(PersonHeld.PARASOL, s.held)
+        assertFalse(s.hat)
         assertFalse(s.shiver)
     }
 
@@ -187,25 +190,59 @@ class PersonFigureTest {
         humidity: Double? = null
     ) = PersonFigure.spec(rank, level, uvMax, snow, feel, humidity)
 
-    @Test fun raincoat_onlyOnNeedDaysInMidRanks() {
-        for (r in 2..4) {
-            val s = spec19(r, Rules.UmbrellaLevel.NEED)
-            assertTrue("rank $r", s.raincoat)
-            assertEquals("rank $r", PersonHeld.OPEN, s.held)
+    // ---- the figure and the answer cards give the same answer ----
+
+    private val uvSamples = listOf(0.0, 3.0, 5.9, 6.0, 7.9, 8.0, 11.0)
+
+    @Test fun figureAgreesWithTheCards_onEveryCombination() {
+        for (r in 0..6) for (level in Rules.UmbrellaLevel.entries) for (uv in uvSamples) {
+            for (snow in listOf(false, true)) {
+                val s = spec19(r, level, uvMax = uv, snow = snow)
+                val case = "rank $r $level uv $uv snow $snow"
+                // 服装: the rank's own clothes, rain or not.
+                assertEquals(case, PersonFigure.garmentOf(r), s.garment)
+                assertFalse(case, s.raincoat)
+                // 雨傘: the umbrella card's answer is what is in hand.
+                when (level) {
+                    Rules.UmbrellaLevel.NEED -> assertEquals(case, PersonHeld.OPEN, s.held)
+                    Rules.UmbrellaLevel.FOLDING -> assertEquals(case, PersonHeld.FOLDED, s.held)
+                    Rules.UmbrellaLevel.NONE -> assertTrue(case,
+                        s.held != PersonHeld.OPEN && s.held != PersonHeld.FOLDED)
+                }
+                // 日焼け止め「帽子か日傘」: never both, and one of them on a dry day.
+                assertFalse(case, s.head == PersonHead.CAP && s.held == PersonHeld.PARASOL)
+                val advised = "帽子か日傘" in Rules.sunscreen(uv).title
+                assertEquals(case, advised && level == Rules.UmbrellaLevel.NONE,
+                    s.held == PersonHeld.PARASOL)
+                val expectedHead = when {
+                    snow -> PersonHead.KNITCAP
+                    level == Rules.UmbrellaLevel.NONE && uv >= 6.0 && uv < 8.0 -> PersonHead.CAP
+                    else -> PersonHead.NONE
+                }
+                assertEquals(case, expectedHead, s.head)
+            }
         }
-        // Outside the mid ranks the coat stays the rank's own, and a
-        // folding day never brings the raincoat out.
-        assertFalse(spec19(1, Rules.UmbrellaLevel.NEED).raincoat)
-        assertFalse(spec19(5, Rules.UmbrellaLevel.NEED).raincoat)
-        assertFalse(spec19(6, Rules.UmbrellaLevel.NEED).raincoat)
-        assertFalse(spec19(3, Rules.UmbrellaLevel.FOLDING).raincoat)
+    }
+
+    @Test fun muffler_appearsExactlyWhenTheClothingAnswerSaysSo() {
+        for (feel in -20..40) {
+            val clothing = Rules.clothing(feel.toDouble(), 0.0, 0)
+            val s = spec19(clothing.rank, Rules.UmbrellaLevel.NEED)
+            for (scarf in DressScarf.entries) {
+                val worn = DressUp(scarf = scarf).wear(s)
+                val wraps = "マフラー" in clothing.title && scarf != DressScarf.NONE
+                assertEquals("$feel $scarf", wraps, worn.neck == PersonNeck.MUFFLER)
+                assertEquals("$feel $scarf", if (wraps) scarf else DressScarf.AUTO,
+                    if (worn.scarf == DressScarf.NONE) DressScarf.AUTO else worn.scarf)
+            }
+        }
     }
 
     @Test fun knitcap_onSnowDaysBeatsTheCap() {
-        val s = spec19(3, uvMax = 9.0, snow = true)
+        val s = spec19(3, uvMax = 7.0, snow = true)
         assertEquals(PersonHead.KNITCAP, s.head)
         assertFalse(s.hat)
-        assertEquals(PersonHead.CAP, spec19(3, uvMax = 9.0, snow = false).head)
+        assertEquals(PersonHead.CAP, spec19(3, uvMax = 7.0, snow = false).head)
         assertEquals(PersonHead.NONE, spec19(3, uvMax = 2.0, snow = false).head)
     }
 
@@ -293,42 +330,30 @@ class PersonFigureTest {
     @Test fun outfitLinked_followsTheOutfitAlone() {
         // Rank 0 carries its sweat and nothing else — in particular
         // no muffler, whatever the day around it is doing.
-        val l0 = PersonFigure.outfitLinked(0, false)
+        val l0 = PersonFigure.outfitLinked(0)
         assertEquals(PersonNeck.NONE, l0.neck)
         assertFalse(l0.mittens)
         assertFalse(l0.shiver)
         assertTrue(l0.sweat)
         // The mid ranks carry nothing.
         for (r in 1..4) {
-            val l = PersonFigure.outfitLinked(r, false)
+            val l = PersonFigure.outfitLinked(r)
             assertEquals("rank $r", PersonNeck.NONE, l.neck)
             assertFalse("rank $r", l.mittens)
             assertFalse("rank $r", l.shiver)
             assertFalse("rank $r", l.sweat)
         }
         // Rank 5: muffler + shiver, bare hands. Rank 6 adds mittens.
-        val l5 = PersonFigure.outfitLinked(5, false)
+        val l5 = PersonFigure.outfitLinked(5)
         assertEquals(PersonNeck.MUFFLER, l5.neck)
         assertFalse(l5.mittens)
         assertTrue(l5.shiver)
         assertFalse(l5.sweat)
-        val l6 = PersonFigure.outfitLinked(6, false)
+        val l6 = PersonFigure.outfitLinked(6)
         assertEquals(PersonNeck.MUFFLER, l6.neck)
         assertTrue(l6.mittens)
         assertTrue(l6.shiver)
         assertFalse(l6.sweat)
-    }
-
-    @Test fun outfitLinked_raincoatSuppressesEverything() {
-        // The raincoat is a finished full-body picture: no muffler,
-        // no mittens, no signs — at any rank, cold ones included.
-        for (r in 0..6) {
-            val l = PersonFigure.outfitLinked(r, true)
-            assertEquals("rank $r", PersonNeck.NONE, l.neck)
-            assertFalse("rank $r", l.mittens)
-            assertFalse("rank $r", l.shiver)
-            assertFalse("rank $r", l.sweat)
-        }
     }
 
     @Test fun spec_agreesWithOutfitLinked() {
@@ -337,34 +362,12 @@ class PersonFigureTest {
         // and Home can never drift apart on what an outfit carries.
         for (r in 0..6) {
             val s = spec19(r)
-            val l = PersonFigure.outfitLinked(r, false)
+            val l = PersonFigure.outfitLinked(r)
             assertEquals("rank $r neck", l.neck, s.neck)
             assertEquals("rank $r mittens", l.mittens, s.mittens)
             assertEquals("rank $r shiver", l.shiver, s.shiver)
             assertEquals("rank $r sweat", l.sweat, s.sweat)
         }
-    }
-
-    @Test fun raincoatSpec_carriesNoLinkedElements() {
-        // Home's own guarantee: on a raincoat day the spec itself
-        // carries no automatic muffler, mittens or signs.
-        for (r in 2..4) {
-            val s = spec19(r, Rules.UmbrellaLevel.NEED)
-            assertTrue("rank $r", s.raincoat)
-            assertEquals("rank $r", PersonNeck.NONE, s.neck)
-            assertFalse("rank $r", s.mittens)
-            assertFalse("rank $r", s.shiver)
-            assertFalse("rank $r", s.sweat)
-        }
-        // Even with a cold, dry, snowy day stacked around it, the
-        // raincoat spec grows no neck layer and no signs.
-        val s = spec19(4, Rules.UmbrellaLevel.NEED, uvMax = 1.0,
-            snow = true, humidity = 20.0)
-        assertTrue(s.raincoat)
-        assertEquals(PersonNeck.NONE, s.neck)
-        assertFalse(s.shiver)
-        assertFalse(s.sweat)
-        assertFalse(s.mittens)
     }
 
     @Test fun headroomIsSharedByHomeAndThePainter() {

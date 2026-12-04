@@ -27,7 +27,7 @@ class PersonWardrobeTest {
         val context = RuntimeEnvironment.getApplication()
         var count = 0
         for (outfit in 0..7) {
-            val base = if (outfit == 7) PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0)
+            val base = if (outfit == 7) PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0).copy(raincoat = true)
                 else PersonFigure.spec(outfit, Rules.UmbrellaLevel.NONE, 0.0)
             val heads = if (outfit == 7) listOf(PersonHead.NONE) else PersonHead.entries
             val seen = HashSet<Int>()
