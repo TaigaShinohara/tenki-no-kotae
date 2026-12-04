@@ -3873,7 +3873,7 @@ class MainActivity : Activity() {
                 2 -> PersonHead.KNITCAP
                 else -> PersonHead.NONE
             }
-            s = s.copy(head = h, hat = h == PersonHead.CAP)
+            s = s.copy(head = h)
         }
         if (testNeck >= 0) {
             s = s.copy(neck = if (testNeck == 1) PersonNeck.MUFFLER else PersonNeck.NONE)
@@ -3885,14 +3885,7 @@ class MainActivity : Activity() {
                 3 -> PersonHeld.PARASOL
                 else -> PersonHeld.NONE
             }
-            s = s.copy(
-                held = held,
-                umbrella = when (held) {
-                    PersonHeld.OPEN -> PersonUmbrella.OPEN
-                    PersonHeld.FOLDED -> PersonUmbrella.FOLDED
-                    else -> PersonUmbrella.NONE
-                }
-            )
+            s = s.copy(held = held)
         }
         return s
     }

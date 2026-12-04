@@ -10,8 +10,6 @@ enum class PersonGarment {
     TEE_SHORTS, SHIRT, CARDIGAN, SWEATER_OUTER, COAT, COAT_SCARF, DOWN_GLOVES
 }
 
-enum class PersonUmbrella { NONE, FOLDED, OPEN }
-
 enum class PersonHead { NONE, CAP, KNITCAP }
 
 enum class PersonNeck { NONE, MUFFLER }
@@ -83,15 +81,8 @@ data class OutfitLinked(
 
 data class PersonSpec(
     val garment: PersonGarment,
-    /** The rain-umbrella summary kept from v0.1.16: OPEN / FOLDED when
-     * the day says so, NONE otherwise (a parasol is not an umbrella
-     * answer). The full held state is [held]. */
-    val umbrella: PersonUmbrella,
-    /** Kept from v0.1.16: true exactly when [head] is CAP. */
-    val hat: Boolean,
     val shiver: Boolean,
     val sweat: Boolean,
-    // ---- v0.1.19 slots ----
     val raincoat: Boolean,
     val head: PersonHead,
     val neck: PersonNeck,
@@ -101,11 +92,9 @@ data class PersonSpec(
     val scarf: DressScarf = DressScarf.AUTO,
     val mood: PersonMood = PersonMood.NONE
 ) {
-    val wearsRaincoat: Boolean get() = raincoat
-
     val visibleHair: DressHair
         get() = when {
-            wearsRaincoat -> DressHair.ORIGINAL
+            raincoat -> DressHair.ORIGINAL
             // A strong wind takes the hat off, so the hair can stream.
             mood == PersonMood.WIND -> DressHair.GALE
             head != PersonHead.NONE -> DressHair.ORIGINAL
@@ -116,7 +105,7 @@ data class PersonSpec(
 
     /** The raincoat's hood already covers the head. */
     val visibleHead: PersonHead
-        get() = if (wearsRaincoat) PersonHead.NONE else head
+        get() = if (raincoat) PersonHead.NONE else head
 }
 
 object PersonFigure {
@@ -193,12 +182,6 @@ object PersonFigure {
         val linked = outfitLinked(r)
         return PersonSpec(
             garment = garmentOf(r),
-            umbrella = when (umbrellaLevel) {
-                Rules.UmbrellaLevel.NEED -> PersonUmbrella.OPEN
-                Rules.UmbrellaLevel.FOLDING -> PersonUmbrella.FOLDED
-                Rules.UmbrellaLevel.NONE -> PersonUmbrella.NONE
-            },
-            hat = head == PersonHead.CAP,
             shiver = linked.shiver,
             sweat = linked.sweat,
             // Never automatic; the field only keeps the drawing code reachable.
