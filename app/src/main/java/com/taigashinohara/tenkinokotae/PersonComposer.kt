@@ -77,11 +77,11 @@ private val woolOutline = Path().apply {
 private enum class Cut(val sleeve: Int, val seam: Float, val hem: Float, val flare: Float = 0f) {
     TEE(0xfffafbfc.toInt(), 88f, 638f),
     SHIRT(0xffa1ccee.toInt(), 92f, 636f),
-    CARDIGAN(0xff789cb9.toInt(), 94f, 642f),
+    CARDIGAN(0xff2d6c74.toInt(), 94f, 642f),
     JACKET(0xffd5c7b5.toInt(), 94f, 640f),
     OVERCOAT(0xff232f69.toInt(), 100f, 638f),
     WOOL(0xff23377a.toInt(), 100f, 687f),
-    DOWN(0xff324487.toInt(), 113f, 685f),
+    DOWN(0xfff2c45a.toInt(), 113f, 685f),
     RAIN(0xff243b78.toInt(), 98f, 638f, 3f)
 }
 
@@ -107,6 +107,8 @@ private class Figure(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    /** How far the down jacket's thick sleeves stand out from the other outfits' arms. */
+    private val puff = if (cut == Cut.DOWN) 24f else 0f
     private val gx = if (umbrella) 177f else 159f
     private val gy = if (umbrella) 441f else 569f
 
@@ -151,6 +153,7 @@ private class Figure(
     // Split below the hem, so that a long coat moves in one piece.
     private fun hip(): Float = when (cut) {
         Cut.OVERCOAT, Cut.WOOL, Cut.DOWN -> 700f
+        Cut.CARDIGAN -> 720f
         else -> 660f
     }
 
@@ -208,9 +211,13 @@ private class Figure(
             if (holding) arm(raised = true)
             // Behind the cut overcoat, close its side from under the arm down to the flared skirt.
             if (cut == Cut.OVERCOAT) for (side in if (holding) aching + 1f else aching) {
-                fun edge() = path { moveTo(side * 79f, 430f); quadTo(side * 104f, 540f, side * 124f, 632f) }
-                clothFill(edge().apply { lineTo(side * 127f, 634f); lineTo(side * 119f, 666f); lineTo(side * 101f, 678f); lineTo(side * 79f, 678f); close() })
-                stroke(edge(), ink, 6f)
+                fun edge() = path {
+                    moveTo(side * 79f, 430f)
+                    quadTo(side * 104f, 540f, side * 119f, 628f)
+                    quadTo(side * 124f, 662f, side * 134f, 688f)
+                }
+                clothFill(edge().apply { lineTo(side * 128f, 694f); lineTo(side * 101f, 674f); lineTo(side * 79f, 670f); close() })
+                stroke(edge(), ink, 7f)
             }
             saved {
                 if (holding) canvas.clipOutPath(innerArmCut(1f))
@@ -396,13 +403,14 @@ private class Figure(
         for (side in aching) saved {
             canvas.scale(side, 1f)
             val y = if (side > 0) 486f else 530f
+            val thick = if (cut == Cut.DOWN) 14f else 0f
             val arm = path {
                 moveTo(86f, 392f)
-                cubicTo(122f, 440f, 140f, y + 12f, 100f, y + 16f)
+                cubicTo(122f + puff, 440f, 140f + puff, y + 12f, 100f + puff, y + 16f)
                 quadTo(40f, y + 12f, -44f, y - 24f)
             }
-            stroke(arm, ink, 52f)
-            if (cut == Cut.TEE) stroke(arm, skin, 40f) else clothStroke(arm, 40f)
+            stroke(arm, ink, 52f + thick)
+            if (cut == Cut.TEE) stroke(arm, skin, 40f) else clothStroke(arm, 40f + thick)
             if (cut == Cut.TEE) {
                 val short = path { moveTo(74f, 378f); quadTo(100f, 400f, 112f, 438f) }
                 stroke(short, ink, 52f)
@@ -415,7 +423,7 @@ private class Figure(
     private fun tremble() {
         for (side in listOf(-1f, 1f)) saved {
             canvas.scale(side, 1f)
-            for ((x, y) in listOf(150f to 250f, 168f to 610f)) {
+            for ((x, y) in listOf(150f to 250f, 168f + puff to 610f)) {
                 stroke(path { moveTo(x, y); lineTo(x - 12, y + 20); lineTo(x + 8, y + 30); lineTo(x - 4, y + 52) },
                     0xff4a628c.toInt(), 9f)
             }
@@ -465,13 +473,13 @@ private class Figure(
             })
             portrait(source)
         }
-        if (-1f !in aching) saved { canvas.scale(-1f, 1f); arm(raised = false); hand(128f, 631f, gripping = false) }
+        if (-1f !in aching) saved { canvas.scale(-1f, 1f); arm(raised = false); hand(128f + puff, 631f, gripping = false) }
         if (1f !in aching) {
             arm(raised = spec.held != PersonHeld.NONE)
-            if (spec.held == PersonHeld.NONE) hand(128f, 631f, gripping = false)
+            if (spec.held == PersonHeld.NONE) hand(128f + puff, 631f, gripping = false)
         }
         val down = cut == Cut.DOWN
-        val half = if (down) 124f else 110f
+        val half = if (down) 144f else 110f
         // The same head stays registered when the neckline or the arm pose changes.
         saved {
             canvas.clipRect(-205f, 0f, 205f, 326f)
@@ -514,19 +522,19 @@ private class Figure(
     private fun arm(raised: Boolean) {
         val broad = cut == Cut.DOWN
         val width = when (cut) {
-            Cut.DOWN -> 57f
+            Cut.DOWN -> 70f
             Cut.WOOL, Cut.OVERCOAT, Cut.RAIN -> 43f
             else -> 38f
         }
         val sx = if (winter) 80f else 68f
         val sy = if (rain) 393f else 378f
-        val wx = if (raised) gx - 10f else 128f
+        val wx = if (raised) gx - 10f else 128f + puff
         val wy = if (raised) gy + 9f else 619f
         val elbowY = if (umbrella && raised) 508f else 544f
         val center = path {
             moveTo(sx, sy)
-            cubicTo(sx + 19, sy + 6, 104f, elbowY - 54, 120f, elbowY - 10)
-            quadTo(128f, elbowY + 14, wx, wy)
+            cubicTo(sx + 19, sy + 6, 104f + puff, elbowY - 54, 120f + puff, elbowY - 10)
+            quadTo(128f + puff, elbowY + 14, wx, wy)
         }
         if (cut == Cut.TEE) {
             stroke(center, ink, 42f)
@@ -541,7 +549,7 @@ private class Figure(
             clothStroke(center, width)
             if (raised) {
                 // A seam perpendicular to the forearm separates the cuff from the fist.
-                val dx = wx - 128f
+                val dx = wx - 128f - puff
                 val dy = wy - (elbowY + 14f)
                 val length = kotlin.math.hypot(dx, dy)
                 val ux = dx / length
@@ -556,7 +564,10 @@ private class Figure(
             }
         }
         if (broad) {
-            stroke(path { moveTo(90f, 438f); quadTo(108f, 450f, 126f, 439f) }, ink, 4f)
+            // Quilted segments, so the sleeve reads as padded.
+            for ((x, y) in listOf(122f to 438f, 144f to 506f)) {
+                stroke(path { moveTo(x - 26, y); quadTo(x, y + 14, x + 28, y - 4) }, ink, 5f)
+            }
         }
     }
 

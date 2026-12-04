@@ -20,12 +20,12 @@ internal object DressFabric {
     private val cloths = mapOf(
         R.drawable.person_rank0 to Cloth(0xfff9fbfc.toInt(), 0xff101860.toInt(), 22, 720),
         R.drawable.person_rank1 to Cloth(0xffa1c9ec.toInt(), 0xff101860.toInt(), 22, 720),
-        R.drawable.person_rank2 to Cloth(0xff789ab8.toInt(), 0xff101860.toInt(), 22, 720),
+        R.drawable.person_rank2 to Cloth(0xff2d6c74.toInt(), 0xff101860.toInt(), 22, 720),
         R.drawable.person_rank3 to Cloth(0xffd3c4b4.toInt(), 0xff101860.toInt(), 22, 720),
         // The overcoat is barely lighter than its ink and the trousers.
         R.drawable.person_rank4 to Cloth(0xff242f6a.toInt(), 0xff101858.toInt(), 14, 790),
         R.drawable.coat_front to Cloth(0xff20377e.toInt(), 0xff101044.toInt(), 22, Int.MAX_VALUE),
-        R.drawable.down_front to Cloth(0xff24367f.toInt(), 0xff101044.toInt(), 22, Int.MAX_VALUE)
+        R.drawable.down_front to Cloth(0xfff2c45a.toInt(), 0xff101044.toInt(), 22, Int.MAX_VALUE)
     )
 
     private val tiles = HashMap<DressTop, Bitmap>()
