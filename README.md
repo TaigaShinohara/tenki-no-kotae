@@ -24,3 +24,11 @@
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## 署名
+
+- このアプリ専用の鍵で署名する（2026-12-04 に Template と共通の鍵から切り替え）。
+- 証明書 SHA-256： `e58a26fcc28fb2a2a9f934705fb9d8a457d78cb5b3a66d618691ab94ea0a967b`
+- 正本は 1Password の `Developer` 保管庫「tenki-no-kotae / Android署名 / 現役」。`.local/tenkinokotae.keystore` と `.local/signing.properties` はその作業用コピーで、Git には含めない。
+- 鍵の指紋が違うとビルドは失敗する（`app/build.gradle.kts`）。
+- 切り替え前の版が入った端末には上書きできないため、一度アンインストールする（端末の設定とデータは消える）。

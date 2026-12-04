@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -26,6 +28,25 @@ if (!hasPersistentSigning) {
             ".local/tenkinokotae.keystore not found. Building without the " +
             "project's persistent signing key is forbidden (the default " +
             "debug key is regenerated per machine and breaks updates)."
+    )
+}
+
+// Pin the certificate of this app's dedicated key (public value). A swapped
+// keystore would still build, but updates would no longer install.
+val expectedCertSha256 = "e58a26fcc28fb2a2a9f934705fb9d8a457d78cb5b3a66d618691ab94ea0a967b"
+val actualCertSha256 = KeyStore.getInstance("PKCS12").run {
+    rootProject.file(".local/tenkinokotae.keystore").inputStream().use {
+        load(it, signingProps.getProperty("storePassword").toCharArray())
+    }
+    val cert = getCertificate(signingProps.getProperty("keyAlias"))
+        ?: throw GradleException("Refusing to build: signing key alias not found.")
+    MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+        .joinToString("") { "%02x".format(it) }
+}
+if (actualCertSha256 != expectedCertSha256) {
+    throw GradleException(
+        "Refusing to build: signing certificate SHA-256 is $actualCertSha256, " +
+            "expected $expectedCertSha256. Restore the key from 1Password."
     )
 }
 
