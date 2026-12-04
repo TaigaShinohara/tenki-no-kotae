@@ -64,7 +64,7 @@ class PersonFigureScreenshotTest {
         // The cap must leave the pale fist and the umbrella shaft visible.
         // Not an automatic combination any more; the layering stays covered.
         val spec = PersonFigure.spec(5, Rules.UmbrellaLevel.NEED, uvMax = 6.0)
-            .copy(head = PersonHead.CAP, hat = true)
+            .copy(head = PersonHead.CAP)
         render(spec, "figure_rain_rank5_cap.png")
     }
 

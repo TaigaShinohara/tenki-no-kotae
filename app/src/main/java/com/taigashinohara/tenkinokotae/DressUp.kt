@@ -32,12 +32,14 @@ enum class DressScarf(val label: String, val art: Int = 0) {
 }
 
 /** Hairstyles follow the weather (PersonMood); the user does not pick them. Position of each bare head in the original portrait, relative to the nose. */
-enum class DressHair(val label: String, val art: Int = 0, val left: Float = 0f, val top: Float = 0f) {
-    ORIGINAL("いつもの髪型"),
-    CUMULUS("入道雲リーゼント", R.drawable.hair_cumulus, -196f, -6f),
-    RAINDROP("雨だれボブ", R.drawable.hair_raindrop, -138f, 82f),
-    CYCLONE("台風の目", R.drawable.hair_cyclone, -232f, -3f),
-    GALE("風速30メートル", R.drawable.hair_gale, -138f, 21f)
+enum class DressHair(val art: Int = 0, val left: Float = 0f, val top: Float = 0f) {
+    ORIGINAL,
+    /** 入道雲リーゼント（猛暑） */
+    CUMULUS(R.drawable.hair_cumulus, -196f, -6f),
+    /** 雨だれボブ（雨） */
+    RAINDROP(R.drawable.hair_raindrop, -138f, 82f),
+    /** 風速30メートル（強風） */
+    GALE(R.drawable.hair_gale, -138f, 21f)
 }
 
 internal data class DressUp(
@@ -160,7 +162,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     }
     // Only the clothes differ between these pictures: no umbrella, hat or mood.
     val plain = weather.copy(
-        held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE, head = PersonHead.NONE, hat = false,
+        held = PersonHeld.NONE, head = PersonHead.NONE,
         mood = PersonMood.NONE, sweat = false, shiver = false
     )
     picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label }, { selection.top.ordinal },

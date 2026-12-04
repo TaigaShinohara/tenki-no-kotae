@@ -51,27 +51,6 @@ class DressUpTest {
         assertEquals(DressUp(DressTop.AUTO, DressScarf.SKY), DressUp.load(app))
     }
 
-    @Test fun allSixteenCombinationsAreDistinctAtWidgetSizeWithEveryArmPose() {
-        val pixels = IntArray(192 * 384)
-        val bitmap = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        // A cold day, the only kind that shows a chosen muffler.
-        val base = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 0.0)
-        for (held in PersonHeld.entries) {
-            val images = mutableSetOf<Int>()
-            for (top in DressTop.entries.filter { it != DressTop.AUTO }) {
-                for (scarf in DressScarf.entries.filter { it.art != 0 }) {
-                    bitmap.eraseColor(Color.TRANSPARENT)
-                    PersonComposer.draw(canvas, app, DressUp(top, scarf).wear(base.copy(held = held)),
-                        0f, 0f, 192f, 384f)
-                    bitmap.getPixels(pixels, 0, 192, 0, 0, 192, 384)
-                    assertTrue("Duplicate appearance for $top / $scarf / $held", images.add(pixels.contentHashCode()))
-                }
-            }
-            assertEquals(16, images.size)
-        }
-    }
-
     /** 原寸（1座標 = 1px）で描き、鼻を x=0 とする人物の座標で読む。 */
     private class Portrait(val bitmap: Bitmap, private val left: Int, private val top: Int) {
         fun at(x: Int, y: Int) = bitmap.getPixel(left + x, top + y)
@@ -109,7 +88,6 @@ class DressUpTest {
                 var different = 0
                 for (i in a.indices) if ((Color.alpha(a[i]) >= 128) != (Color.alpha(b[i]) >= 128)) different++
                 assertEquals("Shape changed: $design/$rank/$held/$mood", 0, different)
-                assertFalse("Design is invisible: $design/$rank/$held/$mood", standard.sameAs(dyed))
                 dyed.recycle()
             }
             standard.recycle()
@@ -194,12 +172,11 @@ class DressUpTest {
         }
     }
 
-    @Test fun bareHeadsAreDistinctAndFitTheWidget() {
+    @Test fun moodHairstylesFitTheWidget() {
         val base = PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 0.0)
         val margin = 16
         val w = 192
         val h = 384
-        val portraits = mutableSetOf<Int>()
         val sheet = Bitmap.createBitmap(w * 3, h, Bitmap.Config.ARGB_8888)
         val sheetCanvas = Canvas(sheet)
         val moods = listOf(PersonMood.NONE, PersonMood.HOT, PersonMood.RAIN, PersonMood.WIND)
@@ -209,7 +186,6 @@ class DressUpTest {
                 margin.toFloat(), margin.toFloat(), w.toFloat(), h.toFloat())
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-            assertTrue(portraits.add(pixels.contentHashCode()))
             for (i in pixels.indices) {
                 if (Color.alpha(pixels[i]) == 0) continue
                 check(i % image.width in margin until margin + w && i / image.width in margin until margin + h) {

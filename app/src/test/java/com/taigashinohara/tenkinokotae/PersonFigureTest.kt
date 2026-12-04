@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「今日の人」 (v0.1.14): the pure variation function. The drawing is
- * not tested (it is a picture); what the picture must *say* is —
- * garment per rank, the umbrella in hand, the hat threshold, and the
- * cold / heat marks.
+ * 「今日の人」 (v0.1.14): the pure variation function — what the picture
+ * must *say*: garment per rank, the umbrella in hand, the hat
+ * threshold, and the cold / heat marks. The drawing itself is checked
+ * in [PersonDrawingTest].
  */
 class PersonFigureTest {
 
@@ -35,18 +35,18 @@ class PersonFigureTest {
     }
 
     @Test fun umbrella_followsLevel() {
-        assertEquals(PersonUmbrella.OPEN, spec(3, Rules.UmbrellaLevel.NEED).umbrella)
-        assertEquals(PersonUmbrella.FOLDED, spec(3, Rules.UmbrellaLevel.FOLDING).umbrella)
-        assertEquals(PersonUmbrella.NONE, spec(3, Rules.UmbrellaLevel.NONE).umbrella)
+        assertEquals(PersonHeld.OPEN, spec(3, Rules.UmbrellaLevel.NEED).held)
+        assertEquals(PersonHeld.FOLDED, spec(3, Rules.UmbrellaLevel.FOLDING).held)
+        assertEquals(PersonHeld.NONE, spec(3, Rules.UmbrellaLevel.NONE).held)
     }
 
     @Test fun hat_fromUvMustLevel() {
         // Rules.sunscreen: 必須 starts at UV 6. The hat follows it.
-        assertFalse(spec(0, uvMax = 5.9).hat)
-        assertTrue(spec(0, uvMax = 6.0).hat)
-        assertTrue(spec(0, uvMax = 7.9).hat)
+        assertFalse(spec(0, uvMax = 5.9).head == PersonHead.CAP)
+        assertTrue(spec(0, uvMax = 6.0).head == PersonHead.CAP)
+        assertTrue(spec(0, uvMax = 7.9).head == PersonHead.CAP)
         // From UV 8 the parasol replaces the hat.
-        assertFalse(spec(0, uvMax = 8.0).hat)
+        assertFalse(spec(0, uvMax = 8.0).head == PersonHead.CAP)
     }
 
     @Test fun shiver_onlyOnColdRanks() {
@@ -64,10 +64,10 @@ class PersonFigureTest {
     @Test fun coldestDay_allColdSignsTogether() {
         val s = spec(6, Rules.UmbrellaLevel.NEED, uvMax = 1.0)
         assertEquals(PersonGarment.DOWN_GLOVES, s.garment)
-        assertEquals(PersonUmbrella.OPEN, s.umbrella)
+        assertEquals(PersonHeld.OPEN, s.held)
         assertTrue(s.shiver)
         assertFalse(s.sweat)
-        assertFalse(s.hat)
+        assertFalse(s.head == PersonHead.CAP)
     }
 
     @Test fun hottestDay_allHeatSignsTogether() {
@@ -75,7 +75,7 @@ class PersonFigureTest {
         assertEquals(PersonGarment.TEE_SHORTS, s.garment)
         assertTrue(s.sweat)
         assertEquals(PersonHeld.PARASOL, s.held)
-        assertFalse(s.hat)
+        assertFalse(s.head == PersonHead.CAP)
         assertFalse(s.shiver)
     }
 
@@ -239,7 +239,7 @@ class PersonFigureTest {
     @Test fun knitcap_onSnowDaysBeatsTheCap() {
         val s = spec19(3, uvMax = 7.0, snow = true)
         assertEquals(PersonHead.KNITCAP, s.head)
-        assertFalse(s.hat)
+        assertFalse(s.head == PersonHead.CAP)
         assertEquals(PersonHead.CAP, spec19(3, uvMax = 7.0, snow = false).head)
         assertEquals(PersonHead.NONE, spec19(3, uvMax = 2.0, snow = false).head)
     }
