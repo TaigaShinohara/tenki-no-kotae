@@ -2276,6 +2276,27 @@ class MainActivity : Activity() {
         return bar
     }
 
+    /** ホームが表示する日の判定。着せ替えのプレビューも同じものを使う。 */
+    private fun homeAdvice(f: Forecast, now: LocalDateTime): OutingAdvice {
+        val date = dates(f, now).selected
+        val comparison = backupYesterday?.takeIf { f.day(it.date) == null }?.let { Forecast(f.days + it) } ?: f
+        return outingAdvice(comparison, date, prefs.outingHours(), feelOffset(), comparisonBase(date, now), now)
+    }
+
+    private fun comparisonBase(date: LocalDate, now: LocalDateTime): String = when {
+        date == now.toLocalDate().plusDays(1) -> "今日"
+        date < now.toLocalDate() -> "一昨日"
+        else -> "昨日"
+    }
+
+    /** ホームの「今日の人」の天気側の姿。予報が無ければ null。 */
+    private fun homePerson(): PersonSpec? {
+        val f = forecast ?: return null
+        val now = nowTokyo()
+        val day = f.displayDay(dates(f, now).selected, prefs.outingHours()) ?: return null
+        return homeAdvice(f, now).moodSpec(Rules.pressure(day, sensitivity()))
+    }
+
     private fun showHome(f: Forecast) {
         val now = nowTokyo()
         val calendarDate = now.toLocalDate()
@@ -2285,13 +2306,8 @@ class MainActivity : Activity() {
         val tomorrowMode = date == calendarDate.plusDays(1)
         val nightNoTomorrow = days.missingAutomaticNext
         val dispWord = dayWord(date)
-        val comparison = backupYesterday?.takeIf { f.day(it.date) == null }?.let { Forecast(f.days + it) } ?: f
-        val base = when {
-            tomorrowMode -> "今日"
-            date < calendarDate -> "一昨日"
-            else -> "昨日"
-        }
-        val advice = outingAdvice(comparison, date, hours, feelOffset(), base, now)
+        val advice = homeAdvice(f, now)
+        val base = comparisonBase(date, now)
         val disp = f.displayDay(date, hours)
             ?: run { showError("外出の予報がありません", network = false); return }
         val clothing = advice.clothing
@@ -3612,9 +3628,11 @@ class MainActivity : Activity() {
 
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
         col.addView(sectionCard(primaryButton("服を選ぶ") {
-            val current = forecast
-            val weather = current?.let { outingAdvice(it, dates(it).selected, prefs.outingHours(), feelOffset(), now = nowTokyo()).personSpec() }
-            showDressUp(this, weather ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
+            val sky = skyView.skyState!!
+            showDressUp(
+                this, homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
+                intArrayOf(sky.top, sky.mid, sky.bot)
+            )
         }))
 
         col.addView(disclosure("開発者向け", developerExpanded, { developerExpanded = it }) {

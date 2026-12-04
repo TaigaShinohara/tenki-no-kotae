@@ -2,22 +2,25 @@ package com.taigashinohara.tenkinokotae
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-enum class DressTop(val label: String, val rest: Int = 0, val carry: Int = 0, val open: Int = 0) {
+/** 服の形は天気が決める。選べるのは色と柄（[DressFabric]）だけ。 */
+enum class DressTop(val label: String, val color: Int = 0, val detail: Int = 0) {
     AUTO("標準"),
-    STRIPE("生成りのボーダー", R.drawable.dress_stripe_rest, R.drawable.dress_stripe_carry, R.drawable.dress_stripe_open),
-    SAGE("セージグリーン", R.drawable.dress_sage_rest, R.drawable.dress_sage_carry, R.drawable.dress_sage_open),
-    CABLE("レンガ色のケーブル柄", R.drawable.dress_cable_rest, R.drawable.dress_cable_carry, R.drawable.dress_cable_open),
-    QUILT("紺のキルト柄", R.drawable.dress_quilt_rest, R.drawable.dress_quilt_carry, R.drawable.dress_quilt_open)
+    STRIPE("生成りのボーダー", 0xfff4e4c9.toInt(), 0xff576484.toInt()),
+    SAGE("セージグリーン", 0xff9aab8d.toInt()),
+    CABLE("レンガ色のケーブル柄", 0xffb65f3e.toInt(), 0xff814630.toInt()),
+    QUILT("紺のキルト柄", 0xff3b4c78.toInt(), 0xff8799b7.toInt())
 }
 
 enum class DressScarf(val label: String, val art: Int = 0) {
@@ -66,50 +69,123 @@ internal data class DressUp(
     }
 }
 
-internal fun showDressUp(context: Context, weather: PersonSpec) {
+/** 着せ替え画面。[weather] はホームの人物と同じ判定、[sky] は同じ空の色（上から下）。 */
+internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
     var selection = DressUp.load(context)
-    val col = LinearLayout(context).apply {
+    val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), 0, dp(20), dp(8))
+        setPadding(dp(20), dp(8), dp(20), 0)
     }
     val preview = PersonView(context, selection.wear(weather))
-    col.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(182)))
+    preview.contentDescription = "ホームの今日の人のプレビュー"
+    // Leave room for the choices on a short screen.
+    val screenDp = context.resources.displayMetrics.run { heightPixels / density }
+    val personH = (screenDp * 0.22f).roundToInt().coerceIn(120, 170)
+    root.addView(FrameLayout(context).apply {
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sky).apply { cornerRadius = dp(20).toFloat() }
+        setPadding(0, dp(8), 0, dp(8))
+        addView(preview, FrameLayout.LayoutParams(
+            dp((personH * 0.66f).roundToInt()),
+            dp((personH * (1f + PersonFigure.padTopRatio(selection.wear(weather)))).roundToInt()),
+            Gravity.CENTER
+        ))
+    })
+    val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    val refresh = mutableListOf<() -> Unit>()
     fun choose(new: DressUp) {
         if (selection == new) return
         selection = new
         preview.spec = new.wear(weather)
+        refresh.forEach { it() }
         new.save(context)
         TenkiWidgetProvider.requestUpdate(context)
     }
-    fun picker(title: String, names: List<String>, selected: Int, pick: (Int) -> Unit) {
-        val spinner = Spinner(context, Spinner.MODE_DIALOG).apply {
-            id = View.generateViewId()
-            prompt = title
-            minimumHeight = dp(48)
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, names).apply {
-                setDropDownViewResource(android.R.layout.simple_list_item_single_choice)
-            }
-            setSelection(selected)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) = pick(position)
-                override fun onNothingSelected(parent: AdapterView<*>) = Unit
-            }
-        }
+    fun picker(
+        title: String, group: String, names: List<String>, selected: () -> Int,
+        picture: (Int) -> View, pick: (Int) -> Unit
+    ) {
         col.addView(TextView(context).apply {
             text = title
-            labelFor = spinner.id
-            setPadding(dp(4), dp(8), 0, 0)
+            textSize = 14f
+            setPadding(dp(4), dp(16), 0, dp(8))
+            if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
-        col.addView(spinner)
+        var row: LinearLayout? = null
+        names.forEachIndexed { i, name ->
+            if (i % 3 == 0) row = LinearLayout(context).also { col.addView(it) }
+            val tile = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                minimumHeight = dp(48)
+                tag = "$group/$name"
+                contentDescription = "$group、$name"
+                isClickable = true
+                isFocusable = true
+                addView(picture(i).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                    LinearLayout.LayoutParams(dp(56), dp(if (group == "服") 104 else 64)))
+                addView(TextView(context).apply {
+                    text = name
+                    textSize = 12f
+                    setLines(2)
+                    // Keeps two-line labels the same height whatever font draws them.
+                    if (Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
+                    gravity = Gravity.CENTER
+                    // The tile stays light in every theme, so the navy line art reads.
+                    setTextColor(0xff1e2c5f.toInt())
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                setOnClickListener { pick(i) }
+            }
+            fun mark() {
+                val on = selected() == i
+                tile.isSelected = on
+                tile.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(0xffdcebfa.toInt())
+                    if (on) setStroke(dp(3), 0xff1e2c5f.toInt())
+                }
+            }
+            mark()
+            refresh.add(::mark)
+            row!!.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            })
+        }
+        // Keep the tiles of a short last row as wide as the others.
+        repeat((3 - names.size % 3) % 3) {
+            row!!.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
     }
-    picker("服のデザイン（厚さは天気に合わせます）", DressTop.entries.map { it.label }, selection.top.ordinal) {
+    // Only the clothes differ between these pictures: no umbrella, hat or mood.
+    val plain = weather.copy(
+        held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE, head = PersonHead.NONE, hat = false,
+        mask = false, sunglasses = false, mood = PersonMood.NONE, sweat = false, shiver = false
+    )
+    picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label }, { selection.top.ordinal },
+        { PersonView(context, plain.copy(top = DressTop.entries[it])) }) {
         choose(selection.copy(top = DressTop.entries[it]))
     }
-    picker("マフラー（柄は寒い日だけ）", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {
+    val cold = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 0.0).copy(shiver = false)
+    picker("マフラー（柄は寒い日だけ）", "マフラー", DressScarf.entries.map { it.label }, { selection.scarf.ordinal },
+        { NeckView(context, DressUp(scarf = DressScarf.entries[it]).wear(cold)) }) {
         choose(selection.copy(scarf = DressScarf.entries[it]))
     }
+    root.addView(ScrollView(context).apply { addView(col) },
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     AlertDialog.Builder(context).setTitle("着せ替え")
-        .setView(ScrollView(context).apply { addView(col) })
+        .setView(root)
         .setPositiveButton("閉じる", null).show()
+}
+
+/** The neckline and chest only, large enough to compare muffler patterns. */
+private class NeckView(context: Context, private val spec: PersonSpec) : View(context) {
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        // Portrait rows 310..560 fill the view; PersonComposer centres 1036 rows in the height it gets.
+        val scale = height / 250f
+        canvas.clipRect(0, 0, width, height)
+        PersonComposer.draw(canvas, context, spec, width / 2f - 300f * scale, -316f * scale, 600f * scale, 1036f * scale)
+    }
 }
