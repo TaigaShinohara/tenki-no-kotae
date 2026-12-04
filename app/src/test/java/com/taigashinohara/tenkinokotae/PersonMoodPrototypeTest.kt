@@ -62,8 +62,39 @@ class PersonMoodPrototypeTest {
 
     private val homeRows = listOf("230dp（最大）" to 230, "150dp" to 150, "108dp（小画面の下限）" to 108)
 
+    /** Every outfit, held item and a dress-up top, to catch broken layering. */
+    private fun outfitSheet(mood: PersonMood) {
+        val none = Rules.UmbrellaLevel.NONE
+        val specs = (0..6).map { "服装$it" to PersonFigure.spec(it, none, 3.0) } +
+            listOf(
+                "雨傘" to PersonFigure.spec(2, Rules.UmbrellaLevel.NEED, 1.0),
+                "折りたたみ" to PersonFigure.spec(4, Rules.UmbrellaLevel.FOLDING, 1.0),
+                "日傘" to PersonFigure.spec(1, none, 9.0),
+                "雪" to PersonFigure.spec(6, Rules.UmbrellaLevel.NEED, 1.0, snow = true),
+                "着せ替え半袖" to PersonFigure.spec(0, none, 3.0).copy(top = DressTop.STRIPE),
+                "着せ替え長袖" to PersonFigure.spec(2, none, 3.0).copy(top = DressTop.SAGE),
+                "着せ替えコート" to PersonFigure.spec(5, none, 3.0).copy(top = DressTop.CABLE)
+            )
+        val bitmap = Bitmap.createBitmap(7 * 360, 2 * 640, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(0xffc2dcf5.toInt())
+        text.textSize = 32f
+        specs.forEachIndexed { i, (label, spec) ->
+            val x = (i % 7) * 360f
+            val y = (i / 7) * 640f
+            canvas.drawText(label, x + 12, y + 36, text)
+            PersonComposer.draw(canvas, RuntimeEnvironment.getApplication(), spec.copy(mood = mood),
+                x, y + 50, 360f, 580f)
+        }
+        val dir = File("build/outputs/prototype").apply { mkdirs() }
+        File(dir, "outfits_${mood.name.lowercase()}.png").outputStream()
+            .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test
     fun comparisonSheets() {
+        outfitSheet(PersonMood.PRESSURE)
+        outfitSheet(PersonMood.WIND)
         sheet("mood_home.png", homeRows, uv = 3.0)
         sheet("mood_zoom.png", listOf("拡大" to 330), uv = 3.0)
         sheet("mood_cap.png", listOf("帽子の日 230dp" to 230, "帽子の日 150dp" to 150), uv = 6.0)

@@ -66,8 +66,10 @@ data class PersonSpec(
 
     val visibleHair: DressHair
         get() = when {
-            wearsRaincoat || head != PersonHead.NONE -> DressHair.ORIGINAL
+            wearsRaincoat -> DressHair.ORIGINAL
+            // A strong wind takes the hat off, so the hair can stream.
             mood == PersonMood.WIND -> DressHair.GALE
+            head != PersonHead.NONE -> DressHair.ORIGINAL
             else -> hair
         }
 
