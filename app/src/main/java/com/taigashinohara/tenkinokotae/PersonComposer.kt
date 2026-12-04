@@ -24,7 +24,8 @@ object PersonComposer {
         if (width <= 0 || height <= 0) return
         val above = headroom(spec)
         val halfWidth = when (spec.held) {
-            PersonHeld.OPEN, PersonHeld.PARASOL -> 327f
+            // Leaning into the wind carries the canopy further to the left.
+            PersonHeld.OPEN, PersonHeld.PARASOL -> if (spec.mood == PersonMood.WIND) 420f else 327f
             PersonHeld.UCHIWA -> 316f
             else -> 235f
         }
@@ -113,7 +114,50 @@ private class Figure(
     private val gx = if (umbrella) 177f else 159f
     private val gy = if (umbrella) 441f else 569f
 
+    // The raincoat is a single hooded picture and is never worn automatically.
+    private val posable = !rain
+    // Viewer's sides whose hand goes to the head; a hand holding something stays where it is.
+    private val aching: List<Float> = when {
+        spec.mood != PersonMood.PRESSURE || !posable -> emptyList()
+        spec.held == PersonHeld.NONE -> listOf(-1f, 1f)
+        else -> listOf(-1f)
+    }
+    private var sleeveColor = cut.sleeve
+
     fun draw() {
+        if (spec.mood == PersonMood.WIND && posable) braced() else figure()
+    }
+
+    /** Feet planted wide, body leaning into a wind from the left. Skew keeps the soles flat. */
+    private fun braced() {
+        // Split below the hem, so that a long coat leans in one piece.
+        val tailored = spec.top != DressTop.AUTO
+        val hip = when (cut) {
+            Cut.OVERCOAT -> if (tailored) 768f else 700f
+            Cut.WOOL -> if (tailored) 828f else 700f
+            Cut.DOWN -> if (tailored) 730f else 700f
+            Cut.JACKET -> if (tailored) 690f else 660f
+            else -> 660f
+        }
+        val stride = minOf(0.21f * 340f / (1000f - hip), 0.34f)
+        val lean = 0.17f * 440f / (hip - 220f)
+        fun sheared(k: Float, region: Path) = saved {
+            canvas.translate(0f, hip)
+            canvas.skew(k, 0f)
+            canvas.translate(0f, -hip)
+            canvas.clipPath(region)
+            figure()
+        }
+        // The crotch opens as the legs part.
+        if (hip == 660f && cut != Cut.TEE) {
+            fill(path { moveTo(-8f, hip - 4f); lineTo(8f, hip - 4f); lineTo(0f, 685f); close() }, 0xff202361.toInt())
+        }
+        sheared(-stride, path { addRect(-420f, hip, 0.5f, 1040f, Path.Direction.CW) })
+        sheared(stride, path { addRect(-0.5f, hip, 420f, 1040f, Path.Direction.CW) })
+        sheared(lean, path { addRect(-420f, -200f, 420f, hip + 1f, Path.Direction.CW) })
+    }
+
+    private fun figure() {
         if (umbrella) umbrella()
         if (bareHead != null) {
             val hair = spec.visibleHair
@@ -133,29 +177,38 @@ private class Figure(
             dressBody(source)
         } else if (winter) {
             winterBody(source)
-        } else if (spec.held == PersonHeld.NONE) {
+        } else if (spec.held == PersonHeld.NONE && aching.isEmpty()) {
             portrait(source)
         } else {
-            arm(raised = true)
+            val holding = spec.held != PersonHeld.NONE
+            if (holding) arm(raised = true)
             saved {
                 // Preserve the flared skirt of the overcoat below the fist.
-                canvas.clipOutPath(Path().apply {
-                    moveTo(103f, 366f)
-                    quadTo(cut.seam - 4, 395f, cut.seam - 8, 430f)
-                    quadTo(cut.seam, 520f, cut.seam, cut.hem)
-                    lineTo(cut.seam + cut.flare, 690f)
-                    lineTo(260f, 690f)
-                    lineTo(260f, 366f)
-                    close()
-                })
+                if (holding) canvas.clipOutPath(innerArmCut(1f))
+                for (side in aching) {
+                    canvas.clipOutPath(innerArmCut(side))
+                    // The resting fingertips reach a little inside the seam.
+                    canvas.clipOutRect(minOf(side * 85f, side * 150f), cut.hem, maxOf(side * 85f, side * 150f), 692f)
+                }
                 portrait(source)
             }
             // Restore the side seam that used to be the inside outline of the resting arm.
-            stroke(path { moveTo(cut.seam - 8, 431f); quadTo(cut.seam, 530f, cut.seam, cut.hem) }, ink, 6f)
+            if (holding) stroke(path { moveTo(cut.seam - 8, 431f); quadTo(cut.seam, 530f, cut.seam, cut.hem) }, ink, 6f)
+            for (side in aching) {
+                stroke(path { moveTo(side * (cut.seam - 8), 431f); quadTo(side * cut.seam, 530f, side * cut.seam, cut.hem - 5f) }, ink, 6f)
+                // The trouser edge the resting hand used to cover.
+                if (cut == Cut.OVERCOAT) {
+                    // Close the flared skirt where the resting arm met it.
+                    fun skirt() = path { moveTo(side * 90f, 520f); quadTo(side * 108f, 610f, side * 156f, 688f) }
+                    fill(skirt().apply { lineTo(side * 81f, 694f); lineTo(side * 81f, 520f); close() }, cut.sleeve)
+                    stroke(skirt(), ink, 6f)
+                } else if (cut != Cut.TEE) stroke(path { moveTo(side * 83f, 642f); lineTo(side * 85.5f, 702f) }, ink, 6f)
+            }
         }
         neck()
         headwear()
         face()
+        if (aching.isNotEmpty()) holdHead()
         if (spec.held != PersonHeld.NONE) {
             when (spec.held) {
                 PersonHeld.UCHIWA -> fan()
@@ -191,6 +244,56 @@ private class Figure(
         paint.style = Paint.Style.FILL
         paint.color = android.graphics.Color.WHITE
         canvas.drawBitmap(img, src, RectF(x, y, x + w, y + h), paint)
+    }
+
+    /** Everything outside the torso seam on one side (1 = the viewer's right). */
+    private fun innerArmCut(side: Float) = Path().apply {
+        moveTo(side * 103f, 366f)
+        quadTo(side * (cut.seam - 4), 395f, side * (cut.seam - 8), 430f)
+        quadTo(side * cut.seam, 520f, side * cut.seam, cut.hem)
+        lineTo(side * (cut.seam + cut.flare), 690f)
+        lineTo(side * 260f, 690f)
+        lineTo(side * 260f, 366f)
+        close()
+    }
+
+    /** Hands pressed to the temples, elbows down and out. */
+    private fun holdHead() {
+        for (side in aching) saved {
+            canvas.scale(side, 1f)
+            fun outerEdge() = path {
+                moveTo(66f, 357f)
+                cubicTo(104f, 372f, 150f, 412f, 150f, 446f)
+                cubicTo(150f, 474f, 112f, 476f, 94f, 452f)
+                cubicTo(86f, 442f, 78f, 432f, 70f, 424f)
+            }
+            val sleeve = if (cut == Cut.TEE) skin else sleeveColor
+            fill(outerEdge().apply { close() }, sleeve)
+            stroke(outerEdge(), ink, 6f)
+            fill(path {
+                moveTo(150f, 446f)
+                cubicTo(150f, 390f, 130f, 300f, 108f, 232f)
+                lineTo(70f, 246f)
+                cubicTo(86f, 310f, 100f, 380f, 104f, 440f)
+                quadTo(126f, 468f, 150f, 446f)
+                close()
+            }, sleeve)
+            stroke(path { moveTo(150f, 448f); cubicTo(150f, 390f, 130f, 300f, 108f, 232f) }, ink, 6f)
+            stroke(path { moveTo(70f, 246f); cubicTo(86f, 310f, 100f, 380f, 106f, 428f) }, ink, 6f)
+            if (cut == Cut.TEE) {
+                fun top() = path { moveTo(66f, 357f); cubicTo(90f, 366f, 112f, 384f, 128f, 405f) }
+                fill(top().apply { lineTo(98f, 446f); lineTo(70f, 424f); close() }, sleeveColor)
+                stroke(top().apply { lineTo(98f, 446f) }, ink, 6f)
+            } else {
+                stroke(path { moveTo(75f, 262f); lineTo(111f, 250f) }, ink, 4f)
+            }
+            saved {
+                canvas.translate(80f, 210f)
+                canvas.rotate(-22f)
+                canvas.scale(1.4f, 1.4f)
+                hand(0f, 0f, gripping = false)
+            }
+        }
     }
 
     private fun originalPortrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
@@ -239,15 +342,15 @@ private class Figure(
             moveTo(-24f, 318f); lineTo(-24f, 347f); quadTo(0f, 365f, 24f, 347f)
             lineTo(24f, 318f); close()
         }, skin)
-        hand(-122f, 648f, gripping = false)
-        if (spec.held == PersonHeld.NONE) hand(122f, 648f, gripping = false)
+        if (-1f !in aching) hand(-122f, 648f, gripping = false)
+        if (spec.held == PersonHeld.NONE && 1f !in aching) hand(122f, 648f, gripping = false)
         val nativeCut = when (spec.top) {
             DressTop.STRIPE -> Cut.TEE
             DressTop.SAGE, DressTop.CABLE -> Cut.CARDIGAN
             DressTop.QUILT -> Cut.JACKET
             DressTop.AUTO -> error("Default clothes use the weather portrait")
         }
-        if (cut == nativeCut) {
+        if (cut == nativeCut && aching.isEmpty()) {
             val art = when {
                 umbrella -> spec.top.open
                 spec.held != PersonHeld.NONE -> spec.top.carry
@@ -345,8 +448,9 @@ private class Figure(
         private val hem = shape.hemY
 
         fun draw() {
-            saved { canvas.scale(-1f, 1f); sleeve(false) }
-            sleeve(spec.held != PersonHeld.NONE)
+            this@Figure.sleeveColor = if (cut == Cut.TEE) fabric.main else sleeveColor
+            if (-1f !in aching) saved { canvas.scale(-1f, 1f); sleeve(false) }
+            if (1f !in aching) sleeve(spec.held != PersonHeld.NONE)
             val body = silhouette()
             bodyPanels(body)
             if (cut == Cut.OVERCOAT || cut == Cut.WOOL || cut == Cut.DOWN) coatSleeves()
@@ -412,7 +516,7 @@ private class Figure(
             // A long or padded front overlaps both resting wrists. Bring the near
             // part of each sleeve and its hand over the side of the coat, keeping
             // the original grip location and the matching mitten in cold weather.
-            for (side in listOf(-1f, 1f)) saved {
+            for (side in listOf(-1f, 1f)) if (side !in aching) saved {
                 canvas.scale(side, 1f)
                 val raised = side > 0f && spec.held != PersonHeld.NONE
                 canvas.clipPath(path {
@@ -543,9 +647,11 @@ private class Figure(
             })
             portrait(source)
         }
-        saved { canvas.scale(-1f, 1f); arm(raised = false); hand(128f, 631f, gripping = false) }
-        arm(raised = spec.held != PersonHeld.NONE)
-        if (spec.held == PersonHeld.NONE) hand(128f, 631f, gripping = false)
+        if (-1f !in aching) saved { canvas.scale(-1f, 1f); arm(raised = false); hand(128f, 631f, gripping = false) }
+        if (1f !in aching) {
+            arm(raised = spec.held != PersonHeld.NONE)
+            if (spec.held == PersonHeld.NONE) hand(128f, 631f, gripping = false)
+        }
         val down = cut == Cut.DOWN
         val half = if (down) 124f else 110f
         // The same head stays registered when the neckline or the arm pose changes.
@@ -695,6 +801,22 @@ private class Figure(
     }
 
     private fun headwear() {
+        if (spec.mood == PersonMood.WIND && spec.visibleHead != PersonHead.NONE) {
+            // Blown off downwind, under the streaming hair.
+            saved {
+                canvas.translate(268f, 335f)
+                canvas.rotate(32f)
+                canvas.scale(0.75f, 0.75f)
+                canvas.translate(0f, -42f)
+                hat()
+            }
+            for (y in listOf(305f, 345f)) {
+                stroke(path { moveTo(122f, y); quadTo(140f, y + 2f, 156f, y + 12f) }, ink, 6f)
+            }
+        } else hat()
+    }
+
+    private fun hat() {
         when (spec.visibleHead) {
             PersonHead.CAP -> image(bitmap(R.drawable.head_cap_only), -151f, -47f, 302f, 182f, Rect(258, 0, 724, 343))
             PersonHead.KNITCAP -> image(bitmap(R.drawable.head_knitcap_only), -150f, -47f, 300f, 175f, Rect(148, 0, 615, 311))
@@ -704,8 +826,42 @@ private class Figure(
 
     private fun face() {
         val y = if (rain) 222f else 220f
+        if (spec.mood != PersonMood.NONE) expression()
         if (spec.mask) image(bitmap(R.drawable.prop_mask), -78f, y + 14, 156f, 73f)
         if (spec.sunglasses) image(bitmap(R.drawable.prop_sunglasses), -83f, y - 31, 166f, 63f)
+    }
+
+    /** Paint over the portrait's dot eyes and mouth, then draw the state's face. */
+    private fun expression() {
+        // The gale head sits a little further right than the original one.
+        val dx = if (spec.visibleHair == DressHair.GALE) 1f else 0f
+        for ((x, y) in listOf(-35f to 223f, 35f to 223f, 0f to 267f)) {
+            paint.style = Paint.Style.FILL
+            paint.color = 0xffc2e9fb.toInt()
+            // The down portrait's shivering mouth is wider than the dot mouth.
+            val wide = if (cut == Cut.DOWN && x == 0f) 16f else 0f
+            canvas.drawOval(RectF(dx + x - 22f - wide, y - 17f, dx + x + 22f + wide, y + 17f), paint)
+        }
+        for (side in listOf(-1f, 1f)) saved {
+            canvas.translate(dx + side * 35f, 223f)
+            canvas.scale(side, 1f)
+            if (spec.mood == PersonMood.PRESSURE) {
+                // Heavy lids over half a pupil, drooping toward the outside.
+                fill(path { moveTo(-13f, 0f); quadTo(-11f, 18f, 1f, 18f); quadTo(13f, 18f, 14f, 4f); close() }, ink)
+                stroke(path { moveTo(-23f, -3f); lineTo(23f, 5f) }, ink, 11f)
+            } else {
+                // Screwed shut against the wind: > <
+                stroke(path { moveTo(18f, -15f); lineTo(-14f, 1f); lineTo(18f, 14f) }, ink, 11f)
+            }
+        }
+        if (spec.mood == PersonMood.PRESSURE) {
+            stroke(path { moveTo(dx - 23f, 275f); quadTo(dx - 11f, 258f, dx, 268f); quadTo(dx + 11f, 278f, dx + 23f, 263f) }, ink, 10f)
+        } else {
+            // Clenched teeth.
+            val mouth = path { addRoundRect(dx - 24f, 256f, dx + 24f, 282f, 9f, 9f, Path.Direction.CW) }
+            fill(mouth, 0xfffafbfc.toInt(), 8f)
+            stroke(path { moveTo(dx - 21f, 269f); lineTo(dx + 21f, 269f) }, ink, 5f)
+        }
     }
 
     private fun umbrella() {

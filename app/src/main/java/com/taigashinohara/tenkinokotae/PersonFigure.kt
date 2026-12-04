@@ -16,6 +16,12 @@ enum class PersonHead { NONE, CAP, KNITCAP }
 
 enum class PersonNeck { NONE, MUFFLER, TOWEL }
 
+/**
+ * 「今日の人」の試作 (2026-12-04): how the strongest state shows in the
+ * face, gesture and hair. Nothing decides it yet; only tests set it.
+ */
+enum class PersonMood { NONE, PRESSURE, WIND }
+
 /** What the right hand holds (v0.1.19). The rain umbrella always wins. */
 enum class PersonHeld { NONE, OPEN, FOLDED, PARASOL, UCHIWA }
 
@@ -53,12 +59,19 @@ data class PersonSpec(
     val held: PersonHeld,
     val top: DressTop = DressTop.AUTO,
     val scarf: DressScarf = DressScarf.AUTO,
-    val hair: DressHair = DressHair.ORIGINAL
+    val hair: DressHair = DressHair.ORIGINAL,
+    val mood: PersonMood = PersonMood.NONE
 ) {
     val wearsRaincoat: Boolean get() = raincoat
 
     val visibleHair: DressHair
-        get() = if (wearsRaincoat || head != PersonHead.NONE) DressHair.ORIGINAL else hair
+        get() = when {
+            wearsRaincoat -> DressHair.ORIGINAL
+            // A strong wind takes the hat off, so the hair can stream.
+            mood == PersonMood.WIND -> DressHair.GALE
+            head != PersonHead.NONE -> DressHair.ORIGINAL
+            else -> hair
+        }
 
     /** The raincoat's hood already covers the head. */
     val visibleHead: PersonHead
