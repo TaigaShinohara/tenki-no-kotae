@@ -67,10 +67,11 @@ data class PersonSpec(
 
 object PersonFigure {
 
-    /** UV level at which sunscreen becomes 必須 (Rules.sunscreen) — the hat day. */
+    /** UV level at which sunscreen becomes 必須 (Rules.sunscreen) — the hat day.
+     * From [PARASOL_UV] up the parasol replaces the hat. */
     const val HAT_UV = 6.0
 
-    /** UV level for sunglasses — and, with no rain umbrella, the parasol. */
+    /** UV level for sunglasses — and, with no rain umbrella, the parasol (no hat). */
     const val SUNGLASSES_UV = 8.0
     const val PARASOL_UV = 8.0
 
@@ -82,10 +83,6 @@ object PersonFigure {
      * average humidity below [MASK_HUMIDITY]). */
     const val MASK_RANK = 4
     const val MASK_HUMIDITY = 40.0
-
-    /** The raincoat outfit replaces the rank's clothes on a
-     * 傘がいる day in these ranks (the mid-season ones). */
-    val RAINCOAT_RANKS = 2..4
 
     /** WMO weather codes that mean snow (the same set SkyView's
      * weather table uses for its snow layer). */
@@ -107,15 +104,11 @@ object PersonFigure {
      * sweat signs. Derived from the outfit alone — never from the
      * day — so the test screen's manual outfit can re-derive them
      * from the outfit it picked instead of inheriting whatever
-     * today's auto spec happened to wear (the v0.1.19 leak: a
-     * hand-picked summer outfit kept the cold day's muffler, and a
-     * hand-picked raincoat kept its muffler and shiver). The
-     * automatic raincoat outfit carries none of these, at any rank. The neck towel is NOT outfit-linked — it
-     * is a weather element (extreme heat), and [spec] layers it
-     * over this result.
+     * today's auto spec happened to wear. The neck towel is NOT
+     * outfit-linked — it is a weather element (extreme heat), and
+     * [spec] layers it over this result.
      */
-    fun outfitLinked(rank: Int, raincoat: Boolean): OutfitLinked {
-        if (raincoat) return OutfitLinked(PersonNeck.NONE, false, false, false)
+    fun outfitLinked(rank: Int): OutfitLinked {
         val r = rank.coerceIn(0, 6)
         return OutfitLinked(
             neck = if (r >= 5) PersonNeck.MUFFLER else PersonNeck.NONE,
@@ -145,10 +138,12 @@ object PersonFigure {
         daytimeHumidityAvg: Double? = null
     ): PersonSpec {
         val r = rank.coerceIn(0, 6)
-        val raincoat = umbrellaLevel == Rules.UmbrellaLevel.NEED && r in RAINCOAT_RANKS
+        // Rain never changes the clothes: the rank's outfit plus the umbrella.
+        // The cap is for strong sun without a rain umbrella, below the parasol.
         val head = when {
             snow -> PersonHead.KNITCAP
-            uvMax >= HAT_UV -> PersonHead.CAP
+            umbrellaLevel == Rules.UmbrellaLevel.NONE &&
+                uvMax >= HAT_UV && uvMax < PARASOL_UV -> PersonHead.CAP
             else -> PersonHead.NONE
         }
         val held = when (umbrellaLevel) {
@@ -164,9 +159,9 @@ object PersonFigure {
         // (v0.1.20: one derivation for the auto spec and the test
         // screen alike); the neck towel is a weather element and
         // layers over the linked neck on its extreme-heat days.
-        val linked = outfitLinked(r, raincoat)
+        val linked = outfitLinked(r)
         val neck =
-            if (!raincoat && r == 0 && daytimeFeelAvg != null &&
+            if (r == 0 && daytimeFeelAvg != null &&
                 daytimeFeelAvg >= TOWEL_FEEL
             ) {
                 PersonNeck.TOWEL
@@ -183,7 +178,8 @@ object PersonFigure {
             hat = head == PersonHead.CAP,
             shiver = linked.shiver,
             sweat = linked.sweat,
-            raincoat = raincoat,
+            // Never automatic; the field only keeps the drawing code reachable.
+            raincoat = false,
             head = head,
             neck = neck,
             mask = r >= MASK_RANK && daytimeHumidityAvg != null &&

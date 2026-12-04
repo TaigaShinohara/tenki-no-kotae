@@ -42,13 +42,11 @@ internal data class DressUp(
     val scarf: DressScarf = DressScarf.AUTO,
     val hair: DressHair = DressHair.ORIGINAL
 ) {
+    /** A muffler pattern only shows when the weather itself wraps one; 「なし」 always takes it off. */
     fun wear(weather: PersonSpec): PersonSpec = weather.copy(
-        top = top, scarf = scarf, hair = hair,
-        neck = when (scarf) {
-            DressScarf.AUTO -> weather.neck
-            DressScarf.NONE -> PersonNeck.NONE
-            else -> PersonNeck.MUFFLER
-        }
+        top = top, hair = hair,
+        scarf = if (weather.neck == PersonNeck.MUFFLER) scarf else DressScarf.AUTO,
+        neck = if (scarf == DressScarf.NONE) PersonNeck.NONE else weather.neck
     )
 
     fun save(context: Context) {
@@ -81,7 +79,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
         val dressed = outfit.wear(weather)
         if (outfit.hair == DressHair.ORIGINAL) return dressed
         return dressed.copy(
-            head = PersonHead.NONE, hat = false, raincoat = false, mask = false, sunglasses = false,
+            head = PersonHead.NONE, hat = false, mask = false, sunglasses = false,
             held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE
         )
     }
@@ -118,15 +116,15 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
     picker("服のデザイン（厚さは天気に合わせます）", DressTop.entries.map { it.label }, selection.top.ordinal) {
         choose(selection.copy(top = DressTop.entries[it]))
     }
-    picker("マフラー", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {
+    picker("マフラー（柄は寒い日だけ）", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {
         choose(selection.copy(scarf = DressScarf.entries[it]))
     }
     picker("髪型（帽子なし）", DressHair.entries.map { it.label }, selection.hair.ordinal) {
         choose(selection.copy(hair = DressHair.entries[it]))
     }
-    if (weather.head != PersonHead.NONE || weather.wearsRaincoat) {
+    if (weather.head != PersonHead.NONE) {
         col.addView(TextView(context).apply {
-            text = "ホームでは、帽子やフードをかぶっていないときに選んだ髪型が見えます。"
+            text = "ホームでは、帽子をかぶっていないときに選んだ髪型が見えます。"
             setPadding(dp(4), dp(4), dp(4), 0)
         })
     }

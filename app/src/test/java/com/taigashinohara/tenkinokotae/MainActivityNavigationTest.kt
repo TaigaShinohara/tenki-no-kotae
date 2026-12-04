@@ -125,10 +125,7 @@ class MainActivityNavigationTest {
         )
         val decor = activity.window.decorView
         assertNotNull(ScreenshotSupport.findByText(decor, "ニット帽"))
-        ScreenshotSupport.findByText(decor, "雨")!!.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull(ScreenshotSupport.findByText(decor, "レインコートのフードをかぶります"))
-        assertNull(ScreenshotSupport.findByText(decor, "ニット帽"))
+        assertNull(ScreenshotSupport.findByText(decor, "雨"))
         ScreenshotSupport.findByText(decor, "3")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(ScreenshotSupport.findByText(decor, "ニット帽"))
@@ -143,12 +140,12 @@ class MainActivityNavigationTest {
     }
 
     @Test
-    fun manualNeckChoiceIsVisibleOnWinterCoatsAndHood() {
+    fun manualNeckChoiceIsVisibleOnWinterCoats() {
         val decor = launch().window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
         ScreenshotSupport.findByContentDescription(decor, "開発者向け")!!.performClick()
         ScreenshotSupport.findByText(decor, "見た目テストを開く")!!.performClick()
-        for (outfit in listOf("5", "6", "雨")) {
+        for (outfit in listOf("5", "6")) {
             ScreenshotSupport.findByText(decor, outfit)!!.performClick()
             val pictures = listOf("なし", "マフラー", "タオル").map { choice ->
                 val neckControls = ScreenshotSupport.findByText(decor, "タオル")!!.parent as android.view.ViewGroup
