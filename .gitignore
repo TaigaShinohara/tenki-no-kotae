@@ -11,11 +11,8 @@ build/
 *.apk
 build-*.log
 
-# Working files
-tools/previews/
-tools/previews2/
-tools/mirror-cache/
-tools/key_report.json
+# Local working files (asset scripts, audit images). Kept on disk, not tracked.
+tools/
 
 # Python tooling
 __pycache__/
