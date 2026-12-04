@@ -246,7 +246,10 @@ class WidgetForecastTest {
             ScreenshotSupport.awaitSettled(activity)
             val generation = MainActivity::class.java.getDeclaredField("loadGeneration").apply { isAccessible = true }
             val initial = generation.getInt(activity)
-            val fetched = MainActivity.nowMillis()
+            // The launch may already have fetched over the network and stamped cache_at with the
+            // pinned instant. A later instant keeps this save a change the screen is told about.
+            val fetched = MainActivity.nowMillis() + 1_000
+            MainActivity.nowMillis = { fetched }
             ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val rainLabel = requireNotNull(ScreenshotSupport.findByText(activity.window.decorView, "帰宅までの雨傘"))
