@@ -2439,7 +2439,7 @@ class MainActivity : Activity() {
         // of the height budget, so the spec comes before the sizing.
         // Night mode dresses the person for the displayed day —
         // tomorrow (v0.1.36).
-        val weatherPerson = advice.personSpec()
+        val weatherPerson = advice.moodSpec(pres)
         val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         val clothingAnswer = clothingTitle ?: "予報が不足"
         val cardAnswers = listOf(clothingAnswer, umbChip, sunChip)
@@ -2514,7 +2514,6 @@ class MainActivity : Activity() {
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
             if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
-            if (personSpec.visibleHair != DressHair.ORIGINAL) append("、髪型は").append(personSpec.visibleHair.label)
             if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
             when (personSpec.held) {
                 PersonHeld.OPEN -> append("、雨傘を持っている")
@@ -2523,11 +2522,13 @@ class MainActivity : Activity() {
                 PersonHeld.UCHIWA -> append("、うちわを持っている")
                 PersonHeld.NONE -> Unit
             }
-            when (personSpec.visibleHead) {
+            if (personSpec.mood != PersonMood.NONE) append("、").append(personSpec.mood.description)
+            when (personSpec.visibleHead.takeIf { personSpec.mood != PersonMood.WIND } ?: PersonHead.NONE) {
                 PersonHead.CAP -> append("、帽子をかぶっている")
                 PersonHead.KNITCAP -> append("、ニット帽をかぶっている")
                 PersonHead.NONE -> Unit
             }
+            if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
             if (personSpec.sunglasses) append("、サングラスをかけている")
             if (personSpec.mask) append("、マスクをしている")
             if (personSpec.neck == PersonNeck.TOWEL) append("、首にタオルを巻いている")
@@ -3586,6 +3587,7 @@ class MainActivity : Activity() {
                 sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
             ) { i ->
                 prefs.edit().putInt("sens", sensValues[i]).apply()
+                TenkiWidgetProvider.requestUpdate(this)
                 showScreen(2)
             }
         ))
@@ -3609,7 +3611,7 @@ class MainActivity : Activity() {
         ))
 
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
-        col.addView(sectionCard(primaryButton("髪型と服を選ぶ") {
+        col.addView(sectionCard(primaryButton("服を選ぶ") {
             val current = forecast
             val weather = current?.let { outingAdvice(it, dates(it).selected, prefs.outingHours(), feelOffset(), now = nowTokyo()).personSpec() }
             showDressUp(this, weather ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))

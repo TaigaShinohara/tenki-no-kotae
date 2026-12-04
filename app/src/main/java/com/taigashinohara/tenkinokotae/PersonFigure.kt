@@ -17,10 +17,52 @@ enum class PersonHead { NONE, CAP, KNITCAP }
 enum class PersonNeck { NONE, MUFFLER, TOWEL }
 
 /**
- * 「今日の人」の試作 (2026-12-04): how the strongest state shows in the
- * face, gesture and hair. Nothing decides it yet; only tests set it.
+ * 「今日の人」が先に浴びる天気（2026-12-04）：一番強い状態1つだけが顔・しぐさ・
+ * 髪に出る。並びが優先順。服と傘は状態にかかわらず天気に従う。
  */
-enum class PersonMood { NONE, PRESSURE, WIND }
+enum class PersonMood(val description: String) {
+    PRESSURE("気圧がつらそうな様子"),
+    WIND("強い風に踏ん張っている"),
+    RAIN("雨で口をへの字にしている"),
+    COLDER("寒くなって肩をすくめている"),
+    WARMER("暑くなって汗をかき、きょとんとしている"),
+    HOT("暑さでぐったりしている"),
+    FREEZING("寒さで震えている"),
+    NONE("");
+
+    companion object {
+        /** 風の状態にする最大風速（m/s）。服装を1段厚くする閾値と同じ。 */
+        const val WIND_MS = 10.0
+
+        /** [Rules.diffWord] の段がこれ以上離れたら「体感差が大きい」（±6℃から、「ぐっと」以上）。 */
+        const val DIFF_LEVEL = 2
+
+        /**
+         * 一番強い状態を1つ選ぶ。入力が無い（予報が不足する）条件は発動しない。
+         * [pressureNotice] はホームに体調のひとことが出る日（[Rules.PressureAdvice.visible]）。
+         */
+        fun of(
+            pressureNotice: Boolean,
+            maxWind: Double?,
+            umbrella: Rules.UmbrellaLevel?,
+            comparisonDiff: Double?,
+            clothingRank: Int?
+        ): PersonMood {
+            val diffLevel = comparisonDiff?.let { Rules.diffWord(it).level } ?: 0
+            val linked = clothingRank?.let(PersonFigure::outfitLinked)
+            return when {
+                pressureNotice -> PRESSURE
+                maxWind != null && maxWind >= WIND_MS -> WIND
+                umbrella == Rules.UmbrellaLevel.NEED -> RAIN
+                diffLevel <= -DIFF_LEVEL -> COLDER
+                diffLevel >= DIFF_LEVEL -> WARMER
+                linked?.sweat == true -> HOT
+                linked?.shiver == true -> FREEZING
+                else -> NONE
+            }
+        }
+    }
+}
 
 /** What the right hand holds (v0.1.19). The rain umbrella always wins. */
 enum class PersonHeld { NONE, OPEN, FOLDED, PARASOL, UCHIWA }
@@ -59,7 +101,6 @@ data class PersonSpec(
     val held: PersonHeld,
     val top: DressTop = DressTop.AUTO,
     val scarf: DressScarf = DressScarf.AUTO,
-    val hair: DressHair = DressHair.ORIGINAL,
     val mood: PersonMood = PersonMood.NONE
 ) {
     val wearsRaincoat: Boolean get() = raincoat
@@ -70,7 +111,9 @@ data class PersonSpec(
             // A strong wind takes the hat off, so the hair can stream.
             mood == PersonMood.WIND -> DressHair.GALE
             head != PersonHead.NONE -> DressHair.ORIGINAL
-            else -> hair
+            mood == PersonMood.RAIN -> DressHair.RAINDROP
+            mood == PersonMood.HOT -> DressHair.CUMULUS
+            else -> DressHair.ORIGINAL
         }
 
     /** The raincoat's hood already covers the head. */

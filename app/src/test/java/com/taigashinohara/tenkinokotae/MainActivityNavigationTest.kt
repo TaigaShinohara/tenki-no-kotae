@@ -112,7 +112,7 @@ class MainActivityNavigationTest {
     fun settings_personTest_andBack() {
         val activity = launch()
         clickTab(activity, "設定")
-        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "髪型と服を選ぶ"))
+        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "服を選ぶ"))
         assertNull(ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く"))
         ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け")!!.performClick()
         val open = ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く")

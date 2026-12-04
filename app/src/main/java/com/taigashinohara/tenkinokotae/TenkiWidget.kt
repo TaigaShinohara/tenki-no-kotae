@@ -55,7 +55,11 @@ object WidgetSnapshot {
         val stored = ForecastStore.latest(prefs, city, now, target) ?: return null
         val local = Instant.ofEpochMilli(now).atZone(tokyo)
         val (date, hours) = target
-        val advice = outingAdvice(stored.forecast, date, hours, prefs.getInt("feel", 0), now = local.toLocalDateTime())
+        // The same borrowed yesterday as Home, so the day-over-day state agrees with its headline.
+        val comparison = ForecastStore.previousDay(prefs, city, local.toLocalDate(), now)
+            ?.takeIf { stored.source == ForecastSource.BACKUP && stored.forecast.day(it.date) == null }
+            ?.let { Forecast(stored.forecast.days + it) } ?: stored.forecast
+        val advice = outingAdvice(comparison, date, hours, prefs.getInt("feel", 0), now = local.toLocalDateTime())
         if (advice.hours.isEmpty()) return null
         val sky = stored.forecast.day(local.toLocalDate().toString())
         fun minutes(iso: String?, fallback: Int): Int =
@@ -91,7 +95,8 @@ object WidgetSnapshot {
             },
             umbrella = rainAnswer, rainWindow = rainWindow,
             sunscreen = sunscreen,
-            figure = advice.personSpec(),
+            figure = advice.moodSpec(
+                stored.forecast.displayDay(date, hours)?.let { Rules.pressure(it, prefs.getInt("sens", 1)) }),
             compactAnswers = listOf(
                 if (advice.clothingPartial) "服の目安　$compactClothing" else "服　$compactClothing",
                 "雨傘 $rainWindow $rainAnswer",
@@ -291,7 +296,9 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                         PersonHeld.UCHIWA -> "うちわを持った外出の服装"
                         PersonHeld.NONE -> "外出の服装"
                     }
-                    views.setContentDescription(R.id.widget_person, description)
+                    val mood = figure.mood.description
+                    views.setContentDescription(R.id.widget_person,
+                        if (mood.isEmpty()) description else "$description、$mood")
                     views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure))
                 }
             }
