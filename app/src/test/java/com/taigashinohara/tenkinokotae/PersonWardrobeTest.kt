@@ -31,11 +31,10 @@ class PersonWardrobeTest {
                 else PersonFigure.spec(outfit, Rules.UmbrellaLevel.NONE, 0.0)
             val heads = if (outfit == 7) listOf(PersonHead.NONE) else PersonHead.entries
             val seen = HashSet<Int>()
-            for (head in heads) for (face in 0..3) for (held in PersonHeld.entries) {
+            for (head in heads) for (held in PersonHeld.entries) {
                 val neckImages = mutableListOf<IntArray>()
                 for (neck in PersonNeck.entries) {
-                    val spec = base.copy(head = head, mask = face and 1 != 0, sunglasses = face and 2 != 0,
-                        neck = neck, held = held)
+                    val spec = base.copy(head = head, neck = neck, held = held)
                     image.eraseColor(Color.TRANSPARENT)
                     PersonComposer.draw(canvas, context, spec, margin.toFloat(), margin.toFloat(), w.toFloat(), h.toFloat())
                     image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
@@ -67,7 +66,7 @@ class PersonWardrobeTest {
                 }
             }
         }
-        assertEquals(1320, count)
+        assertEquals(176, count)
         image.recycle()
     }
 }

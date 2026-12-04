@@ -227,7 +227,6 @@ class OutingAdviceTest {
         assertNull(evening.layerNote)
         assertFalse(evening.clothingPartial)
         assertEquals(PersonHead.NONE, evening.personSpec()?.head)
-        assertTrue(evening.personSpec()!!.mask)
         assertEquals(Rules.clothing(10.0, 2.0, 1), outingAdvice(forecast, date, feelOffset = 1,
             now = date.atTime(20, 42)).clothing)
         val windy = today.copy(hours = today.hours.map { if (it.hour == 22) it.copy(wind = 12.0) else it })

@@ -14,7 +14,7 @@ enum class PersonUmbrella { NONE, FOLDED, OPEN }
 
 enum class PersonHead { NONE, CAP, KNITCAP }
 
-enum class PersonNeck { NONE, MUFFLER, TOWEL }
+enum class PersonNeck { NONE, MUFFLER }
 
 /**
  * 「今日の人」が先に浴びる天気（2026-12-04）：一番強い状態1つだけが顔・しぐさ・
@@ -65,7 +65,7 @@ enum class PersonMood(val description: String) {
 }
 
 /** What the right hand holds (v0.1.19). The rain umbrella always wins. */
-enum class PersonHeld { NONE, OPEN, FOLDED, PARASOL, UCHIWA }
+enum class PersonHeld { NONE, OPEN, FOLDED, PARASOL }
 
 enum class PersonArt(val resource: Int) {
     RANK0(R.drawable.person_rank0), RANK1(R.drawable.person_rank1),
@@ -84,8 +84,8 @@ data class OutfitLinked(
 data class PersonSpec(
     val garment: PersonGarment,
     /** The rain-umbrella summary kept from v0.1.16: OPEN / FOLDED when
-     * the day says so, NONE otherwise (a parasol or fan is not an
-     * umbrella answer). The full held state is [held]. */
+     * the day says so, NONE otherwise (a parasol is not an umbrella
+     * answer). The full held state is [held]. */
     val umbrella: PersonUmbrella,
     /** Kept from v0.1.16: true exactly when [head] is CAP. */
     val hat: Boolean,
@@ -95,8 +95,6 @@ data class PersonSpec(
     val raincoat: Boolean,
     val head: PersonHead,
     val neck: PersonNeck,
-    val mask: Boolean,
-    val sunglasses: Boolean,
     val mittens: Boolean,
     val held: PersonHeld,
     val top: DressTop = DressTop.AUTO,
@@ -127,18 +125,8 @@ object PersonFigure {
      * From [PARASOL_UV] up the parasol replaces the hat. */
     const val HAT_UV = 6.0
 
-    /** UV level for sunglasses — and, with no rain umbrella, the parasol (no hat). */
-    const val SUNGLASSES_UV = 8.0
+    /** With no rain umbrella, the UV level from which the parasol replaces the hat. */
     const val PARASOL_UV = 8.0
-
-    /** Neck towel: the hottest rank on a day whose daytime (9–18時)
-     * average feel is at least this hot. */
-    const val TOWEL_FEEL = 33.0
-
-    /** Mask: a cold rank (this or colder) on a dry day (daytime
-     * average humidity below [MASK_HUMIDITY]). */
-    const val MASK_RANK = 4
-    const val MASK_HUMIDITY = 40.0
 
     /** WMO weather codes that mean snow (the same set SkyView's
      * weather table uses for its snow layer). */
@@ -160,9 +148,7 @@ object PersonFigure {
      * sweat signs. Derived from the outfit alone — never from the
      * day — so the test screen's manual outfit can re-derive them
      * from the outfit it picked instead of inheriting whatever
-     * today's auto spec happened to wear. The neck towel is NOT
-     * outfit-linked — it is a weather element (extreme heat), and
-     * [spec] layers it over this result.
+     * today's auto spec happened to wear.
      */
     fun outfitLinked(rank: Int): OutfitLinked {
         val r = rank.coerceIn(0, 6)
@@ -179,19 +165,13 @@ object PersonFigure {
      * including the feel offset and the wind step. Out-of-range ranks
      * are clamped, never an error.
      *
-     * The v0.1.19 inputs beyond the v0.1.14 three: [snow] (any hour of
-     * the day carries a snow weather code), [daytimeFeelAvg] and
-     * [daytimeHumidityAvg] (the 9–18時 averages, null when the day
-     * has no such hours — a rule whose input is absent simply never
-     * fires, it does not guess).
+     * [snow] is true when any hour of the day carries a snow weather code.
      */
     fun spec(
         rank: Int,
         umbrellaLevel: Rules.UmbrellaLevel,
         uvMax: Double,
-        snow: Boolean = false,
-        daytimeFeelAvg: Double? = null,
-        daytimeHumidityAvg: Double? = null
+        snow: Boolean = false
     ): PersonSpec {
         val r = rank.coerceIn(0, 6)
         // Rain never changes the clothes: the rank's outfit plus the umbrella.
@@ -205,25 +185,12 @@ object PersonFigure {
         val held = when (umbrellaLevel) {
             Rules.UmbrellaLevel.NEED -> PersonHeld.OPEN
             Rules.UmbrellaLevel.FOLDING -> PersonHeld.FOLDED
-            Rules.UmbrellaLevel.NONE -> when {
-                uvMax >= PARASOL_UV -> PersonHeld.PARASOL
-                r == 0 -> PersonHeld.UCHIWA
-                else -> PersonHeld.NONE
-            }
+            Rules.UmbrellaLevel.NONE ->
+                if (uvMax >= PARASOL_UV) PersonHeld.PARASOL else PersonHeld.NONE
         }
         // The outfit-linked elements come from the outfit alone
-        // (v0.1.20: one derivation for the auto spec and the test
-        // screen alike); the neck towel is a weather element and
-        // layers over the linked neck on its extreme-heat days.
+        // (v0.1.20: one derivation for the auto spec and the test screen alike).
         val linked = outfitLinked(r)
-        val neck =
-            if (r == 0 && daytimeFeelAvg != null &&
-                daytimeFeelAvg >= TOWEL_FEEL
-            ) {
-                PersonNeck.TOWEL
-            } else {
-                linked.neck
-            }
         return PersonSpec(
             garment = garmentOf(r),
             umbrella = when (umbrellaLevel) {
@@ -237,10 +204,7 @@ object PersonFigure {
             // Never automatic; the field only keeps the drawing code reachable.
             raincoat = false,
             head = head,
-            neck = neck,
-            mask = r >= MASK_RANK && daytimeHumidityAvg != null &&
-                daytimeHumidityAvg < MASK_HUMIDITY,
-            sunglasses = uvMax >= SUNGLASSES_UV,
+            neck = linked.neck,
             mittens = linked.mittens,
             held = held
         )

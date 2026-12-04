@@ -161,7 +161,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     // Only the clothes differ between these pictures: no umbrella, hat or mood.
     val plain = weather.copy(
         held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE, head = PersonHead.NONE, hat = false,
-        mask = false, sunglasses = false, mood = PersonMood.NONE, sweat = false, shiver = false
+        mood = PersonMood.NONE, sweat = false, shiver = false
     )
     picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label }, { selection.top.ordinal },
         { PersonView(context, plain.copy(top = DressTop.entries[it])) }) {

@@ -10,8 +10,8 @@
 - Apparent temperature compared with the same hours at the same place on the previous day, when data is available
 - Animated sky that reflects the time of day and the weather
 - "Today's person": a character whose outfit changes with the forecast,
-  composed from layered parts (outfits, umbrella, cap, knit hat, sunglasses,
-  parasol, fan, mask and more, driven by the weather). Rain keeps the day's
+  composed from layered parts (outfits, umbrella, cap, knit hat, parasol and
+  muffler, driven by the weather). Rain keeps the day's
   clothes and adds the umbrella; the cap is for UV 6 to under 8 without a rain
   umbrella, and the parasol replaces it from UV 8. A chosen muffler pattern
   shows only on days cold enough for a muffler.

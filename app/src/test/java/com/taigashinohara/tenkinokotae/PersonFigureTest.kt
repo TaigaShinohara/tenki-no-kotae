@@ -185,10 +185,8 @@ class PersonFigureTest {
         rank: Int,
         level: Rules.UmbrellaLevel = Rules.UmbrellaLevel.NONE,
         uvMax: Double = 0.0,
-        snow: Boolean = false,
-        feel: Double? = null,
-        humidity: Double? = null
-    ) = PersonFigure.spec(rank, level, uvMax, snow, feel, humidity)
+        snow: Boolean = false
+    ) = PersonFigure.spec(rank, level, uvMax, snow)
 
     // ---- the figure and the answer cards give the same answer ----
 
@@ -246,11 +244,6 @@ class PersonFigureTest {
         assertEquals(PersonHead.NONE, spec19(3, uvMax = 2.0, snow = false).head)
     }
 
-    @Test fun sunglasses_fromUv8() {
-        assertFalse(spec19(0, uvMax = 7.9).sunglasses)
-        assertTrue(spec19(0, uvMax = 8.0).sunglasses)
-    }
-
     @Test fun parasol_needsUv8AndNoRainUmbrella() {
         assertEquals(PersonHeld.PARASOL, spec19(2, uvMax = 8.0).held)
         assertEquals(PersonHeld.PARASOL, spec19(0, uvMax = 9.5).held)
@@ -263,35 +256,16 @@ class PersonFigureTest {
             PersonHeld.FOLDED,
             spec19(2, Rules.UmbrellaLevel.FOLDING, uvMax = 9.0).held
         )
-        // Below UV 8 there is no parasol (and only rank 0 fans itself).
+        // Below UV 8 there is no parasol (the hand stays empty).
         assertEquals(PersonHeld.NONE, spec19(2, uvMax = 7.9).held)
     }
 
-    @Test fun uchiwa_onlyHottestRankWithoutUmbrella() {
-        assertEquals(PersonHeld.UCHIWA, spec19(0, uvMax = 3.0).held)
-        assertEquals(PersonHeld.NONE, spec19(1, uvMax = 3.0).held)
-        assertEquals(
-            PersonHeld.FOLDED,
-            spec19(0, Rules.UmbrellaLevel.FOLDING, uvMax = 3.0).held
-        )
-    }
-
-    @Test fun towel_needsHottestRankAnd33Degrees() {
-        assertEquals(PersonNeck.TOWEL, spec19(0, feel = 33.0).neck)
-        assertEquals(PersonNeck.TOWEL, spec19(0, feel = 36.5).neck)
-        assertEquals(PersonNeck.NONE, spec19(0, feel = 32.9).neck)
-        // No daytime data, no towel — the rule never guesses.
-        assertEquals(PersonNeck.NONE, spec19(0, feel = null).neck)
-        assertEquals(PersonNeck.NONE, spec19(1, feel = 35.0).neck)
-    }
-
-    @Test fun mask_needsColdRankAndDryAir() {
-        assertTrue(spec19(4, humidity = 39.9).mask)
-        assertTrue(spec19(6, humidity = 20.0).mask)
-        assertFalse(spec19(4, humidity = 40.0).mask)
-        assertFalse(spec19(3, humidity = 20.0).mask)
-        // A source without real humidity never fires the mask.
-        assertFalse(spec19(5, humidity = null).mask)
+    @Test fun hottestDay_isEmptyHandedAndSlumped() {
+        // 猛暑は持ち物ではなく「ぐったり」で伝える。
+        val s = spec19(0, uvMax = 3.0)
+        assertEquals(PersonHeld.NONE, s.held)
+        assertEquals(PersonNeck.NONE, s.neck)
+        assertEquals(PersonMood.HOT, PersonMood.of(false, null, Rules.UmbrellaLevel.NONE, null, 0))
     }
 
     @Test fun mufflerAndMittens_onTheColdRanks() {

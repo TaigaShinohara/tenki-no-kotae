@@ -26,7 +26,6 @@ object PersonComposer {
         val halfWidth = when (spec.held) {
             // Leaning into the wind carries the canopy further to the left.
             PersonHeld.OPEN, PersonHeld.PARASOL -> if (spec.mood == PersonMood.WIND) 420f else 327f
-            PersonHeld.UCHIWA -> 316f
             else -> 235f
         }
         fun bitmap(id: Int) = synchronized(bitmaps) {
@@ -248,11 +247,7 @@ private class Figure(
         }
         if (spec.mood == PersonMood.FREEZING) tremble()
         if (spec.held != PersonHeld.NONE) {
-            when (spec.held) {
-                PersonHeld.UCHIWA -> fan()
-                PersonHeld.FOLDED -> folded()
-                else -> Unit
-            }
+            if (spec.held == PersonHeld.FOLDED) folded()
             hand(gx, gy, gripping = true)
         }
     }
@@ -584,7 +579,6 @@ private class Figure(
 
     private fun neck() {
         if (spec.neck == PersonNeck.NONE) return
-        val towel = spec.neck == PersonNeck.TOWEL
         saved {
             canvas.translate(0f, if (rain) 351f else 322f)
             if (rain) canvas.scale(0.91f, 0.89f)
@@ -595,30 +589,7 @@ private class Figure(
                 image(knit, -width / 2, -19f, width, height)
                 return@saved
             }
-            if (towel) {
-                val fabric = 0xffe5eff5.toInt()
-                val fold = 0xffa9bfce.toInt()
-                // An open towel hangs from the shoulders; leave the collar visible between its ends.
-                for (side in listOf(-1f, 1f)) saved {
-                    canvas.scale(side, 1f)
-                    val end = if (side < 0) 114f else 129f
-                    fill(path {
-                        moveTo(25f, 1f)
-                        quadTo(45f, 0f, 58f, 22f)
-                        quadTo(69f, 59f, 64f, end)
-                        quadTo(49f, end + 5, 33f, end)
-                        quadTo(37f, 69f, 34f, 43f)
-                        quadTo(32f, 24f, 21f, 17f)
-                        close()
-                    }, fabric, 4.5f)
-                    stroke(path { moveTo(39f, 29f); quadTo(49f, 54f, 47f, 80f) }, fold, 2.5f)
-                    for (offset in listOf(5f, 11f)) {
-                        stroke(path { moveTo(36f, end - offset); quadTo(49f, end + 2 - offset, 61f, end - offset) }, fold, 2.5f)
-                    }
-                }
-                return@saved
-            }
-            // Register the knitted wrap to the same neckline as the towel.
+            // Register the knitted wrap to the neckline.
             canvas.scale(0.97f, 0.97f)
             canvas.translate(-202.5f, -322f)
             canvas.clipPath(woolOutline)
@@ -652,10 +623,7 @@ private class Figure(
     }
 
     private fun face() {
-        val y = if (rain) 222f else 220f
         if (spec.mood != PersonMood.NONE) expression()
-        if (spec.mask) image(bitmap(R.drawable.prop_mask), -78f, y + 14, 156f, 73f)
-        if (spec.sunglasses) image(bitmap(R.drawable.prop_sunglasses), -83f, y - 31, 166f, 63f)
     }
 
     /** Paint over the portrait's dot eyes and mouth, then draw the state's face. */
@@ -807,13 +775,6 @@ private class Figure(
         for (edge in listOf(-163f, -67f, 40f, 151f, 248f)) {
             stroke(path { moveTo(40f, -147f); quadTo((edge + 40f) / 2 + 14, -113f, edge, -17f) }, rib, 3f)
         }
-    }
-
-    private fun fan() = saved {
-        canvas.translate(gx, gy)
-        canvas.rotate(36f)
-        stroke(path { moveTo(0f, 10f); lineTo(0f, -67f) }, ink, 9f)
-        image(bitmap(R.drawable.prop_uchiwa), -64f, -160f, 128f, 165f)
     }
 
     private fun folded() = saved {

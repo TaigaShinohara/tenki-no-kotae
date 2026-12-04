@@ -293,7 +293,6 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                         PersonHeld.OPEN -> "雨傘をさした外出の服装"
                         PersonHeld.FOLDED -> "折りたたみの雨傘を持った外出の服装"
                         PersonHeld.PARASOL -> "日差し対策で日傘をさした外出の服装"
-                        PersonHeld.UCHIWA -> "うちわを持った外出の服装"
                         PersonHeld.NONE -> "外出の服装"
                     }
                     val mood = figure.mood.description
