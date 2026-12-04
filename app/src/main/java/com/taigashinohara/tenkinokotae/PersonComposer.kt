@@ -131,11 +131,11 @@ private class Figure(
             figure()
         }
         // The crotch opens as the legs part.
-        fill(path { moveTo(-6f, hip - 4f); lineTo(6f, hip - 4f); lineTo(0f, 684f); close() },
+        fill(path { moveTo(-8f, hip - 4f); lineTo(8f, hip - 4f); lineTo(0f, 685f); close() },
             0xff202361.toInt())
-        sheared(-0.17f, path { addRect(-260f, hip, 0.5f, 1040f, Path.Direction.CW) })
-        sheared(0.17f, path { addRect(-0.5f, hip, 260f, 1040f, Path.Direction.CW) })
-        sheared(0.08f, path { addRect(-420f, -200f, 420f, hip + 1f, Path.Direction.CW) })
+        sheared(-0.21f, path { addRect(-260f, hip, 0.5f, 1040f, Path.Direction.CW) })
+        sheared(0.21f, path { addRect(-0.5f, hip, 260f, 1040f, Path.Direction.CW) })
+        sheared(0.17f, path { addRect(-420f, -200f, 420f, hip + 1f, Path.Direction.CW) })
     }
 
     private fun figure() {
@@ -241,23 +241,45 @@ private class Figure(
     private fun holdHead() {
         for (side in listOf(-1f, 1f)) saved {
             canvas.scale(side, 1f)
-            val arm = path {
-                moveTo(62f, 392f)
-                cubicTo(105f, 405f, 140f, 485f, 160f, 450f)
-                cubicTo(178f, 415f, 125f, 310f, 92f, 238f)
+            // One filled limb, elbow down and out; no outline where it joins the shoulder.
+            val outer = path {
+                moveTo(66f, 357f)
+                cubicTo(100f, 372f, 132f, 408f, 147f, 438f)
+                quadTo(158f, 466f, 140f, 449f)
+                cubicTo(150f, 440f, 130f, 320f, 108f, 236f)
+            }
+            val limb = path {
+                moveTo(66f, 357f)
+                cubicTo(100f, 372f, 130f, 400f, 148f, 434f)
+                quadTo(160f, 470f, 126f, 463f)
+                cubicTo(108f, 455f, 90f, 436f, 70f, 424f)
+                close()
+            }
+            val forearm = path {
+                moveTo(148f, 438f)
+                cubicTo(146f, 380f, 128f, 300f, 108f, 232f)
+                lineTo(70f, 246f)
+                cubicTo(86f, 310f, 100f, 380f, 106f, 436f)
+                close()
             }
             val sleeve = if (cut == Cut.TEE) skin else cut.sleeve
-            stroke(arm, ink, 45f)
-            stroke(arm, sleeve, 35f)
+            fill(limb, sleeve)
+            stroke(path {
+                moveTo(66f, 357f)
+                cubicTo(100f, 372f, 130f, 400f, 148f, 434f)
+                quadTo(160f, 470f, 126f, 463f)
+                cubicTo(108f, 455f, 90f, 436f, 70f, 424f)
+            }, ink, 6f)
+            fill(forearm, sleeve)
+            stroke(path { moveTo(148f, 440f); cubicTo(146f, 380f, 128f, 300f, 108f, 232f) }, ink, 6f)
+            stroke(path { moveTo(70f, 246f); cubicTo(86f, 310f, 100f, 380f, 106f, 428f) }, ink, 6f)
             if (cut == Cut.TEE) {
-                val short = path { moveTo(62f, 392f); quadTo(92f, 400f, 113f, 428f) }
-                stroke(short, ink, 50f)
-                stroke(short, cut.sleeve, 40f)
+                val short = path { moveTo(60f, 390f); quadTo(92f, 398f, 116f, 428f) }
+                stroke(short, ink, 54f)
+                stroke(short, cut.sleeve, 44f)
+            } else {
+                stroke(path { moveTo(75f, 262f); lineTo(111f, 250f) }, ink, 4f)
             }
-            // Open the sleeve into the shoulder: no round cap drawn across the chest.
-            paint.style = Paint.Style.FILL
-            paint.color = cut.sleeve
-            canvas.drawCircle(60f, 391f, 23.5f, paint)
             saved {
                 canvas.translate(80f, 210f)
                 canvas.rotate(-22f)
