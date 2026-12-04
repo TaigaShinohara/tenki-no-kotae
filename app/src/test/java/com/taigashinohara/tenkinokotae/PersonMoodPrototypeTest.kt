@@ -20,14 +20,25 @@ import java.io.File
 @Config(sdk = [35], qualifiers = "xxhdpi")
 class PersonMoodPrototypeTest {
 
-    private val moods = listOf(
-        PersonMood.PRESSURE to "① 気圧がつらい",
-        PersonMood.WIND to "② 強風",
-        PersonMood.NONE to "③ 何もない"
+    private var moods = listOf(
+        PersonMood.RAIN to "③ 傘が必要",
+        PersonMood.COLDER to "④ 寒くなった",
+        PersonMood.WARMER to "④ 暑くなった",
+        PersonMood.HOT to "⑤ 猛暑",
+        PersonMood.FREEZING to "⑤ 厳寒"
     )
 
+    /** The clothes and umbrella each state really comes with. */
+    private fun rankFor(mood: PersonMood, rank: Int) = when (mood) {
+        PersonMood.HOT -> 0
+        PersonMood.FREEZING -> maxOf(rank, 5)
+        else -> rank
+    }
+
     private fun spec(mood: PersonMood, uv: Double, rank: Int = 1) =
-        PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, uvMax = uv).copy(mood = mood)
+        PersonFigure.spec(rankFor(mood, rank),
+            if (mood == PersonMood.RAIN) Rules.UmbrellaLevel.NEED else Rules.UmbrellaLevel.NONE,
+            uvMax = uv).copy(mood = mood)
 
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff1e2c5f.toInt() }
 
@@ -58,7 +69,7 @@ class PersonMoodPrototypeTest {
     }
 
     private fun rowHeight(dp: Int, uv: Double, rank: Int) =
-        (dp * (1f + PersonFigure.padTopRatio(spec(PersonMood.NONE, uv, rank))) * 3).toInt() + 90
+        (dp * (1f + moods.maxOf { PersonFigure.padTopRatio(spec(it.first, uv, rank)) }) * 3).toInt() + 90
 
     private val homeRows = listOf("230dp（最大）" to 230, "150dp" to 150, "108dp（小画面の下限）" to 108)
 
@@ -93,11 +104,9 @@ class PersonMoodPrototypeTest {
 
     @Test
     fun comparisonSheets() {
-        outfitSheet(PersonMood.PRESSURE)
-        outfitSheet(PersonMood.WIND)
-        sheet("mood_home.png", homeRows, uv = 3.0)
-        sheet("mood_zoom.png", listOf("拡大" to 330), uv = 3.0)
-        sheet("mood_cap.png", listOf("帽子の日 230dp" to 230, "帽子の日 150dp" to 150), uv = 6.0)
-        sheet("mood_tee.png", listOf("半袖の日 230dp" to 230), uv = 3.0, rank = 0)
+        for ((mood, _) in moods) outfitSheet(mood)
+        sheet("states_home.png", homeRows, uv = 3.0)
+        sheet("states_zoom.png", listOf("拡大" to 330), uv = 3.0)
+        sheet("states_cap.png", listOf("帽子の日 230dp" to 230, "帽子の日 150dp" to 150), uv = 6.0)
     }
 }

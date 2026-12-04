@@ -28,6 +28,17 @@ internal fun OutingAdvice.personSpec(): PersonSpec? {
     )
 }
 
+/** [personSpec] に、その日の一番強い状態を乗せたもの（ホームとウィジェット）。 */
+internal fun OutingAdvice.moodSpec(pressure: Rules.PressureAdvice?): PersonSpec? = personSpec()?.copy(
+    mood = PersonMood.of(
+        pressureNotice = pressure?.visible == true,
+        maxWind = decisionEntries.map { it.wind }.filter(Double::isFinite).maxOrNull(),
+        umbrella = umbrella?.level,
+        comparisonDiff = comparisonDiff,
+        clothingRank = clothing?.rank
+    )
+)
+
 internal fun showOutingHoursPicker(context: Context, current: OutingHours, save: (OutingHours) -> Unit) {
     val col = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL

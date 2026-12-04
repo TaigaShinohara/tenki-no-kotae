@@ -140,15 +140,19 @@ class DressUpTest {
             PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 132f, 200f)
         }
         for (top in DressTop.entries) {
-            assertTrue(render(rain).sameAs(render(DressUp(top = top, hair = DressHair.GALE).wear(rain))))
+            assertTrue(render(rain).sameAs(render(DressUp(top = top).wear(rain))))
         }
     }
 
-    @Test fun unknownHairKeepsTheSavedOutfit() {
+    @Test fun aHairstyleSavedByAnOlderVersionIsIgnored() {
         val outfit = DressUp(DressTop.STRIPE, DressScarf.MILK)
         outfit.save(app)
-        app.getSharedPreferences("person_dress_up", 0).edit().putString("hair", "unknown").apply()
-        assertEquals(outfit, DressUp.load(app))
+        for (legacy in listOf("GALE", "CYCLONE", "unknown")) {
+            app.getSharedPreferences("person_dress_up", 0).edit().putString("hair", legacy).apply()
+            assertEquals(outfit, DressUp.load(app))
+            val worn = DressUp.load(app).wear(PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 0.0))
+            assertEquals(DressHair.ORIGINAL, worn.visibleHair)
+        }
     }
 
     @Test fun bareHeadsAreDistinctAndFitTheWidget() {
@@ -157,11 +161,12 @@ class DressUpTest {
         val w = 192
         val h = 384
         val portraits = mutableSetOf<Int>()
-        val sheet = Bitmap.createBitmap(w * 4, h, Bitmap.Config.ARGB_8888)
+        val sheet = Bitmap.createBitmap(w * 3, h, Bitmap.Config.ARGB_8888)
         val sheetCanvas = Canvas(sheet)
-        for ((index, hair) in DressHair.entries.withIndex()) {
+        val moods = listOf(PersonMood.NONE, PersonMood.HOT, PersonMood.RAIN, PersonMood.WIND)
+        for ((index, mood) in moods.withIndex()) {
             val image = Bitmap.createBitmap(w + 2 * margin, h + 2 * margin, Bitmap.Config.ARGB_8888)
-            PersonComposer.draw(Canvas(image), app, DressUp(hair = hair).wear(base),
+            PersonComposer.draw(Canvas(image), app, base.copy(mood = mood),
                 margin.toFloat(), margin.toFloat(), w.toFloat(), h.toFloat())
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
@@ -169,10 +174,10 @@ class DressUpTest {
             for (i in pixels.indices) {
                 if (Color.alpha(pixels[i]) == 0) continue
                 check(i % image.width in margin until margin + w && i / image.width in margin until margin + h) {
-                    "Clipped hairstyle: $hair"
+                    "Clipped hairstyle: $mood"
                 }
             }
-            if (hair != DressHair.ORIGINAL) {
+            if (mood != PersonMood.NONE) {
                 val cell = Bitmap.createBitmap(image, margin, margin, w, h)
                 sheetCanvas.drawBitmap(cell, ((index - 1) * w).toFloat(), 0f, null)
             }
@@ -180,61 +185,16 @@ class DressUpTest {
         ScreenshotSupport.captureGolden(sheet, "hair_bare_heads.png")
     }
 
-    @Test fun shiveringMouthKeepsTheRainFringeIntact() {
-        // A hatless portrait at native scale has six pixels of padding.
-        fun portrait(rank: Int) = Bitmap.createBitmap(482, 1036, Bitmap.Config.ARGB_8888).also {
-            val weather = PersonFigure.spec(rank, Rules.UmbrellaLevel.NONE, 0.0)
-            PersonComposer.draw(Canvas(it), app, weather.copy(hair = DressHair.RAINDROP), 0f, 0f, 482f, 1036f)
-        }
-        val mild = portrait(1)
-        val cold = portrait(6)
-        fun fringe(image: Bitmap) = Bitmap.createBitmap(image, image.width / 2 - 60, 6 + 240, 120, 20)
-        fun mouth(image: Bitmap) = Bitmap.createBitmap(image, image.width / 2 - 36, 6 + 260, 72, 16)
-        assertTrue(fringe(mild).sameAs(fringe(cold)))
-        assertFalse(mouth(mild).sameAs(mouth(cold)))
-    }
-
-    @Test fun aCapKnitHatOrHoodUsesTheWeatherPortrait() {
+    @Test fun aCapKnitHatOrHoodKeepsTheMoodHairHidden() {
         val outfits = listOf(
             PersonFigure.spec(1, Rules.UmbrellaLevel.NONE, 7.0),
             PersonFigure.spec(6, Rules.UmbrellaLevel.NONE, 0.0, snow = true),
             PersonFigure.spec(3, Rules.UmbrellaLevel.NEED, 0.0).copy(raincoat = true)
         )
-        fun render(spec: PersonSpec) = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888).also {
-            PersonComposer.draw(Canvas(it), app, spec, 0f, 0f, 192f, 384f)
-        }
         for (weather in outfits) {
-            val expected = render(weather)
-            for (hair in DressHair.entries) {
-                val dressed = DressUp(hair = hair).wear(weather)
-                assertEquals(hair, dressed.hair)
-                assertTrue("$hair / ${weather.head}", expected.sameAs(render(dressed)))
+            for (mood in listOf(PersonMood.RAIN, PersonMood.HOT)) {
+                assertEquals(DressHair.ORIGINAL, weather.copy(mood = mood).visibleHair)
             }
-        }
-    }
-
-    @Test fun widgetUsesSavedHairOnAHatlessDay() {
-        val now = System.currentTimeMillis()
-        val today = java.time.Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo).toLocalDate()
-        val body = ScreenshotSupport.weatherCacheJson(
-            code = 0, prob = 0, prec = 0.0, base = 24.0, amp = 0.0, uvPeak = 1.0,
-            dailyMax = List(3) { 24.0 }, dailyMin = List(3) { 24.0 }, dailyUv = List(3) { 1.0 }
-        )
-        ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
-            ScreenshotSupport.onDate(body, today), now, now)
-        val manager = AppWidgetManager.getInstance(app)
-        val widget = shadowOf(manager)
-        val id = widget.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
-        val base = WidgetSnapshot.load(app, now)!!.figure!!
-        assertEquals(PersonHead.NONE, base.visibleHead)
-        for (hair in DressHair.entries) {
-            DressUp(hair = hair).save(app)
-            TenkiWidgetProvider.requestUpdate(app)
-            val view = widget.getViewFor(id).findViewById<ImageView>(R.id.widget_person)
-            val actual = (view.drawable as BitmapDrawable).bitmap
-            val expected = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
-            PersonComposer.draw(Canvas(expected), app, base.copy(hair = hair), 0f, 0f, 192f, 384f)
-            assertTrue(hair.label, expected.sameAs(actual))
         }
     }
 
@@ -246,18 +206,15 @@ class DressUpTest {
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
         controller.start().resume().visible()
-        ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.performClick()
+        ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         val controls = ScreenshotSupport.allViews(dialog.window!!.decorView)
-        val hair = controls.filterIsInstance<Spinner>().single { it.prompt == "髪型（帽子なし）" }
-        hair.setSelection(DressHair.RAINDROP.ordinal)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(DressHair.RAINDROP, controls.filterIsInstance<PersonView>().single().spec.visibleHair)
-        assertEquals(DressHair.RAINDROP, DressUp.load(app).hair)
+        assertEquals(2, controls.filterIsInstance<Spinner>().size)
+        assertEquals(DressHair.ORIGINAL, controls.filterIsInstance<PersonView>().single().spec.visibleHair)
 
         ScreenshotSupport.awaitSettled(activity)
         dialog.dismiss()
-        assertTrue(ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.isShown)
+        assertTrue(ScreenshotSupport.findByText(decor, "服を選ぶ")!!.isShown)
     }
 
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
@@ -280,16 +237,15 @@ class DressUpTest {
         val initial = widgetImage()
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
-        ScreenshotSupport.findByText(decor, "髪型と服を選ぶ")!!.performClick()
+        ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         val dialogViews = ScreenshotSupport.allViews(dialog.window!!.decorView)
         val pickers = dialogViews.filterIsInstance<Spinner>()
         val preview = dialogViews.filterIsInstance<PersonView>().single()
         pickers[0].setSelection(DressTop.CABLE.ordinal)
         pickers[1].setSelection(DressScarf.BERRY.ordinal)
-        pickers[2].setSelection(DressHair.GALE.ordinal)
+        assertEquals(2, pickers.size)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(DressHair.GALE, preview.spec.visibleHair)
         assertEquals(PersonHeld.NONE, preview.spec.held)
         assertFalse(preview.spec.sunglasses)
         assertEquals(DressTop.CABLE, preview.spec.top)
@@ -297,19 +253,19 @@ class DressUpTest {
         assertFalse(preview.spec.neck == PersonNeck.MUFFLER)
         assertFalse(initial.sameAs(widgetImage()))
         val selected = DressUp.load(app)
-        assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY, DressHair.GALE), selected)
+        assertEquals(DressUp(DressTop.CABLE, DressScarf.BERRY), selected)
         pickers[0].setSelection(DressTop.AUTO.ordinal)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(DressUp(scarf = DressScarf.BERRY, hair = DressHair.GALE), DressUp.load(app))
+        assertEquals(DressUp(scarf = DressScarf.BERRY), DressUp.load(app))
         dialog.dismiss()
         first.pause().stop().destroy()
         val again = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ScreenshotSupport.awaitSettled(again)
         val home = ScreenshotSupport.allViews(again.window.decorView).filterIsInstance<PersonView>().single()
-        assertEquals(DressHair.GALE, home.spec.hair)
         assertEquals(DressScarf.AUTO, home.spec.scarf)
         assertFalse(home.contentDescription.contains(DressScarf.BERRY.label))
+        // Back on the standard top with no muffler in this weather, the widget returns to its first picture.
         TenkiWidgetProvider().onUpdate(app, manager, intArrayOf(id))
-        assertFalse(initial.sameAs(widgetImage()))
+        assertTrue(initial.sameAs(widgetImage()))
     }
 }

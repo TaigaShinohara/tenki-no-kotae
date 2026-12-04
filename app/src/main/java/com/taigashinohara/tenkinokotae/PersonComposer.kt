@@ -116,29 +116,55 @@ private class Figure(
 
     // The raincoat is a single hooded picture and is never worn automatically.
     private val posable = !rain
-    // Viewer's sides whose hand goes to the head; a hand holding something stays where it is.
+    // Viewer's sides whose arm leaves its rest (to the head, or across the chest);
+    // a hand holding something stays where it is.
     private val aching: List<Float> = when {
-        spec.mood != PersonMood.PRESSURE || !posable -> emptyList()
+        (spec.mood != PersonMood.PRESSURE && spec.mood != PersonMood.FREEZING) || !posable -> emptyList()
         spec.held == PersonHeld.NONE -> listOf(-1f, 1f)
         else -> listOf(-1f)
     }
     private var sleeveColor = cut.sleeve
 
     fun draw() {
-        if (spec.mood == PersonMood.WIND && posable) braced() else figure()
+        when {
+            spec.mood == PersonMood.WIND && posable -> braced()
+            spec.mood == PersonMood.HOT && posable -> slumped()
+            else -> figure()
+        }
     }
 
-    /** Feet planted wide, body leaning into a wind from the left. Skew keeps the soles flat. */
-    private fun braced() {
-        // Split below the hem, so that a long coat leans in one piece.
+    /** Heat: the upper body sags to one side while the feet stay put. */
+    private fun slumped() {
+        val hip = hip()
+        val sag = 0.10f * 440f / (hip - 220f)
+        saved {
+            canvas.clipRect(-420f, hip, 420f, 1040f)
+            figure()
+        }
+        saved {
+            canvas.translate(0f, hip)
+            canvas.skew(sag, 0f)
+            canvas.translate(0f, -hip)
+            canvas.clipRect(-420f, -200f, 420f, hip + 1f)
+            figure()
+        }
+    }
+
+    // Split below the hem, so that a long coat moves in one piece.
+    private fun hip(): Float {
         val tailored = spec.top != DressTop.AUTO
-        val hip = when (cut) {
+        return when (cut) {
             Cut.OVERCOAT -> if (tailored) 768f else 700f
             Cut.WOOL -> if (tailored) 828f else 700f
             Cut.DOWN -> if (tailored) 730f else 700f
             Cut.JACKET -> if (tailored) 690f else 660f
             else -> 660f
         }
+    }
+
+    /** Feet planted wide, body leaning into a wind from the left. Skew keeps the soles flat. */
+    private fun braced() {
+        val hip = hip()
         val stride = minOf(0.21f * 340f / (1000f - hip), 0.34f)
         val lean = 0.17f * 440f / (hip - 220f)
         fun sheared(k: Float, region: Path) = saved {
@@ -161,8 +187,12 @@ private class Figure(
         if (umbrella) umbrella()
         if (bareHead != null) {
             val hair = spec.visibleHair
-            image(bareHead, hair.left, hair.top, bareHead.width.toFloat(), bareHead.height.toFloat())
-            if (spec.sweat) {
+            sized {
+                // The grown picture's own neck is too wide; rainNeck() replaces it.
+                if (hair == DressHair.RAINDROP) canvas.clipOutRect(-34f, 304f, 34f, 330f)
+                image(bareHead, hair.left, hair.top, bareHead.width.toFloat(), bareHead.height.toFloat())
+            }
+            if (spec.sweat && spec.mood != PersonMood.HOT) {
                 // A short drop on the temple remains visible on all four silhouettes.
                 fill(path {
                     moveTo(-68f, 155f)
@@ -205,10 +235,16 @@ private class Figure(
                 } else if (cut != Cut.TEE) stroke(path { moveTo(side * 83f, 642f); lineTo(side * 85.5f, 702f) }, ink, 6f)
             }
         }
+        if (spec.mood == PersonMood.COLDER && posable) shrug()
+        // The grown rain-bob head meets the body with a plain neck.
+        if (spec.visibleHair == DressHair.RAINDROP) rainNeck()
         neck()
         headwear()
         face()
-        if (aching.isNotEmpty()) holdHead()
+        if (aching.isNotEmpty()) {
+            if (spec.mood == PersonMood.FREEZING) hugSelf() else holdHead()
+        }
+        if (spec.mood == PersonMood.FREEZING) tremble()
         if (spec.held != PersonHeld.NONE) {
             when (spec.held) {
                 PersonHeld.UCHIWA -> fan()
@@ -217,6 +253,12 @@ private class Figure(
             }
             hand(gx, gy, gripping = true)
         }
+    }
+
+    /** The rain bob is a small picture; grow it from the neck to match the other heads. */
+    private inline fun sized(block: () -> Unit) = saved {
+        if (spec.visibleHair == DressHair.RAINDROP) canvas.scale(1.16f, 1.16f, 0f, 320f)
+        block()
     }
 
     private inline fun saved(block: () -> Unit) {
@@ -296,6 +338,68 @@ private class Figure(
         }
     }
 
+    /** Shoulders drawn up toward the ears, with the neck sunk between them. */
+    private fun shrug() {
+        for (side in listOf(-1f, 1f)) saved {
+            canvas.scale(side, 1f)
+            fun top() = path {
+                moveTo(22f, 340f)
+                cubicTo(46f, 336f, 52f, 306f, 82f, 304f)
+                cubicTo(112f, 304f, 118f, 360f, 122f, 446f)
+            }
+            val sleeve = sleeveColor
+            fill(top().apply { lineTo(96f, 446f); quadTo(92f, 384f, 22f, 352f); close() }, sleeveColor)
+            stroke(top(), ink, 6f)
+            // Motion ticks above the raised shoulder.
+            stroke(path { moveTo(112f, 296f); lineTo(134f, 274f) }, ink, 7f)
+            stroke(path { moveTo(126f, 322f); lineTo(154f, 312f) }, ink, 7f)
+        }
+    }
+
+    /** Both arms wrapped across the chest against the cold. */
+    private fun hugSelf() {
+        for (side in aching) saved {
+            canvas.scale(side, 1f)
+            val y = if (side > 0) 486f else 530f
+            val sleeve = if (cut == Cut.TEE) skin else sleeveColor
+            val arm = path {
+                moveTo(86f, 392f)
+                cubicTo(122f, 440f, 140f, y + 12f, 100f, y + 16f)
+                quadTo(40f, y + 12f, -44f, y - 24f)
+            }
+            stroke(arm, ink, 52f)
+            stroke(arm, sleeve, 40f)
+            if (cut == Cut.TEE) {
+                val short = path { moveTo(74f, 378f); quadTo(100f, 400f, 112f, 438f) }
+                stroke(short, ink, 52f)
+                stroke(short, sleeveColor, 40f)
+            }
+            hand(-52f, y - 28f, gripping = false)
+        }
+    }
+
+    private fun tremble() {
+        for (side in listOf(-1f, 1f)) saved {
+            canvas.scale(side, 1f)
+            for ((x, y) in listOf(150f to 250f, 168f to 610f)) {
+                stroke(path { moveTo(x, y); lineTo(x - 12, y + 20); lineTo(x + 8, y + 30); lineTo(x - 4, y + 52) },
+                    0xff4a628c.toInt(), 9f)
+            }
+        }
+    }
+
+    private fun drop(x: Float, y: Float, size: Float) = saved {
+        canvas.translate(x, y)
+        canvas.scale(size, size)
+        fill(path {
+            moveTo(0f, -22f)
+            cubicTo(-4f, -10f, -17f, 2f, -13f, 12f)
+            cubicTo(-7f, 24f, 11f, 22f, 13f, 10f)
+            cubicTo(15f, -1f, 3f, -12f, 0f, -22f)
+            close()
+        }, 0xff7fc8de.toInt(), 5f / size)
+    }
+
     private fun originalPortrait(img: Bitmap) = image(img, -img.width / 2f, 0f, img.width.toFloat(), 1024f)
 
     private fun portrait(img: Bitmap) {
@@ -350,7 +454,8 @@ private class Figure(
             DressTop.QUILT -> Cut.JACKET
             DressTop.AUTO -> error("Default clothes use the weather portrait")
         }
-        if (cut == nativeCut && aching.isEmpty()) {
+        // The shrug paints shoulders in the sleeve colour, which only the cut garment knows.
+        if (cut == nativeCut && aching.isEmpty() && spec.mood != PersonMood.COLDER) {
             val art = when {
                 umbrella -> spec.top.open
                 spec.held != PersonHeld.NONE -> spec.top.carry
@@ -658,13 +763,9 @@ private class Figure(
         saved {
             canvas.clipRect(-205f, 0f, 205f, 326f)
             portrait(bitmap(R.drawable.person_rank1))
-            if (down) {
-                if (spec.visibleHair == DressHair.RAINDROP) {
-                    // The lower drops reach the cheeks on either side of the shivering mouth.
-                    canvas.clipPath(path { addRoundRect(-36f, 260f, 35f, 276f, 8f, 8f, Path.Direction.CW) })
-                } else {
-                    canvas.clipRect(-44f, 251f, 44f, 286f)
-                }
+            // The rain bob draws its own face, so the shivering mouth stays off it.
+            if (down && spec.visibleHair != DressHair.RAINDROP) {
+                canvas.clipRect(-44f, 251f, 44f, 286f)
                 originalPortrait(source)
             }
         }
@@ -681,7 +782,8 @@ private class Figure(
     }
 
     private fun shiver() {
-        if (spec.shiver) {
+        // The freezing state draws its own, larger tremble.
+        if (spec.shiver && spec.mood != PersonMood.FREEZING) {
             for (side in listOf(-1f, 1f)) saved {
                 canvas.scale(side, 1f)
                 stroke(path { moveTo(208f, 490f); lineTo(201f, 501f); lineTo(211f, 505f); lineTo(204f, 518f) },
@@ -833,6 +935,8 @@ private class Figure(
 
     /** Paint over the portrait's dot eyes and mouth, then draw the state's face. */
     private fun expression() {
+        // The raindrop bob has a smaller, lower face behind its fringe.
+        if (spec.visibleHair == DressHair.RAINDROP) return sized { rainFace() }
         // The gale head sits a little further right than the original one.
         val dx = if (spec.visibleHair == DressHair.GALE) 1f else 0f
         for ((x, y) in listOf(-35f to 223f, 35f to 223f, 0f to 267f)) {
@@ -845,24 +949,117 @@ private class Figure(
         for (side in listOf(-1f, 1f)) saved {
             canvas.translate(dx + side * 35f, 223f)
             canvas.scale(side, 1f)
-            if (spec.mood == PersonMood.PRESSURE) {
-                // Heavy lids over half a pupil, drooping toward the outside.
-                fill(path { moveTo(-13f, 0f); quadTo(-11f, 18f, 1f, 18f); quadTo(13f, 18f, 14f, 4f); close() }, ink)
-                stroke(path { moveTo(-23f, -3f); lineTo(23f, 5f) }, ink, 11f)
-            } else {
+            when (spec.mood) {
+                PersonMood.PRESSURE -> {
+                    // Heavy lids over half a pupil, drooping toward the outside.
+                    fill(path { moveTo(-13f, 0f); quadTo(-11f, 18f, 1f, 18f); quadTo(13f, 18f, 14f, 4f); close() }, ink)
+                    stroke(path { moveTo(-23f, -3f); lineTo(23f, 5f) }, ink, 11f)
+                }
                 // Screwed shut against the wind: > <
-                stroke(path { moveTo(18f, -15f); lineTo(-14f, 1f); lineTo(18f, 14f) }, ink, 11f)
+                PersonMood.WIND -> stroke(path { moveTo(18f, -15f); lineTo(-14f, 1f); lineTo(18f, 14f) }, ink, 11f)
+                // Only reached under a hat or hood, where the rain bob is hidden.
+                PersonMood.RAIN -> dot(0f, 2f, 11f)
+                // Shut tight, brows raised in the middle.
+                PersonMood.COLDER -> {
+                    stroke(path { moveTo(-14f, 4f); quadTo(0f, -8f, 16f, 6f) }, ink, 10f)
+                    stroke(path { moveTo(-16f, -26f); lineTo(18f, -15f) }, ink, 8f)
+                }
+                // Blinking in surprise: wide round eyes.
+                PersonMood.WARMER -> {
+                    saved {
+                        paint.style = Paint.Style.FILL
+                        paint.color = 0xfffafbfc.toInt()
+                        canvas.drawCircle(0f, 0f, 21f, paint)
+                    }
+                    stroke(path { addCircle(0f, 0f, 21f, Path.Direction.CW) }, ink, 7f)
+                    dot(0f, 0f, 8f)
+                }
+                // Limp, sagging lids.
+                PersonMood.HOT -> stroke(path { moveTo(-18f, -4f); quadTo(0f, 14f, 20f, 6f) }, ink, 11f)
+                PersonMood.FREEZING -> {
+                    stroke(path { moveTo(-18f, 2f); lineTo(18f, 2f) }, ink, 11f)
+                    stroke(path { moveTo(-16f, -22f); lineTo(18f, -12f) }, ink, 8f)
+                }
+                PersonMood.NONE -> Unit
             }
         }
-        if (spec.mood == PersonMood.PRESSURE) {
-            stroke(path { moveTo(dx - 23f, 275f); quadTo(dx - 11f, 258f, dx, 268f); quadTo(dx + 11f, 278f, dx + 23f, 263f) }, ink, 10f)
-        } else {
-            // Clenched teeth.
-            val mouth = path { addRoundRect(dx - 24f, 256f, dx + 24f, 282f, 9f, 9f, Path.Direction.CW) }
-            fill(mouth, 0xfffafbfc.toInt(), 8f)
-            stroke(path { moveTo(dx - 21f, 269f); lineTo(dx + 21f, 269f) }, ink, 5f)
+        saved {
+            canvas.translate(dx, 267f)
+            when (spec.mood) {
+                PersonMood.PRESSURE ->
+                    stroke(path { moveTo(-23f, 8f); quadTo(-11f, -9f, 0f, 1f); quadTo(11f, 11f, 23f, -4f) }, ink, 10f)
+                PersonMood.WIND -> {
+                    // Clenched teeth.
+                    val mouth = path { addRoundRect(-24f, -11f, 24f, 15f, 9f, 9f, Path.Direction.CW) }
+                    fill(mouth, 0xfffafbfc.toInt(), 8f)
+                    stroke(path { moveTo(-21f, 2f); lineTo(21f, 2f) }, ink, 5f)
+                }
+                PersonMood.RAIN -> frown()
+                PersonMood.COLDER -> stroke(path { moveTo(-13f, 6f); quadTo(0f, -6f, 13f, 6f) }, ink, 10f)
+                PersonMood.WARMER -> fill(path { addOval(RectF(-10f, -6f, 10f, 18f), Path.Direction.CW) }, 0xff354a82.toInt(), 7f)
+                PersonMood.HOT -> {
+                    // Mouth hanging open, tongue out.
+                    fill(path { moveTo(-24f, -6f); quadTo(0f, 2f, 24f, -6f); quadTo(18f, 22f, 0f, 22f); quadTo(-18f, 22f, -24f, -6f); close() }, 0xff354a82.toInt(), 7f)
+                    fill(path { moveTo(-10f, 13f); lineTo(-10f, 27f); quadTo(0f, 40f, 10f, 27f); lineTo(10f, 13f); close() }, 0xffe99aa8.toInt(), 6f)
+                }
+                PersonMood.FREEZING -> {
+                    // Chattering teeth.
+                    val mouth = path { addRoundRect(-26f, -10f, 26f, 18f, 8f, 8f, Path.Direction.CW) }
+                    fill(mouth, 0xfffafbfc.toInt(), 8f)
+                    stroke(path {
+                        moveTo(-24f, 4f); lineTo(-16f, -3f); lineTo(-8f, 10f); lineTo(0f, -3f)
+                        lineTo(8f, 10f); lineTo(16f, -3f); lineTo(24f, 4f)
+                    }, ink, 5f)
+                }
+                PersonMood.NONE -> Unit
+            }
+        }
+        when (spec.mood) {
+            PersonMood.WARMER -> drop(80f, 195f, 1.5f)
+            PersonMood.HOT -> {
+                drop(76f, 196f, 1.4f)
+                drop(-80f, 235f, 1.1f)
+                drop(120f, 300f, 1.0f)
+            }
+            else -> Unit
         }
     }
+
+    private fun rainNeck() {
+        paint.style = Paint.Style.FILL
+        paint.color = 0xffc2e9fb.toInt()
+        canvas.drawRect(-20f, 299f, 20f, 338f, paint)
+        for (side in listOf(-1f, 1f)) stroke(path { moveTo(side * 21f, 301f); lineTo(side * 21f, 337f) }, ink, 8f)
+    }
+
+    /** Open an eye window in the fringe, so the eyes read above the frown. */
+    private fun rainFace() {
+        fun fringe() = path {
+            moveTo(-47f, 274f)
+            cubicTo(-52f, 246f, -50f, 232f, -42f, 222f)
+            quadTo(-30f, 238f, -16f, 224f)
+            quadTo(0f, 246f, 12f, 222f)
+            quadTo(30f, 236f, 44f, 218f)
+            cubicTo(55f, 232f, 57f, 252f, 51f, 274f)
+        }
+        fill(fringe().apply { close() }, 0xffc2e9fb.toInt())
+        stroke(fringe(), ink, 7f)
+        paint.style = Paint.Style.FILL
+        paint.color = 0xffc2e9fb.toInt()
+        canvas.drawOval(RectF(-24f, 258f, 26f, 288f), paint)
+        dot(-22f, 249f, 9.5f)
+        dot(28f, 249f, 9.5f)
+        saved { canvas.translate(2f, 276f); frown() }
+    }
+
+    private fun dot(x: Float, y: Float, radius: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = ink
+        canvas.drawCircle(x, y, radius, paint)
+    }
+
+    /** The へ mouth. */
+    private fun frown() = stroke(path { moveTo(-22f, 9f); quadTo(-8f, -9f, 2f, -7f); quadTo(14f, -5f, 22f, 8f) }, ink, 10f)
 
     private fun umbrella() {
         val sun = spec.held == PersonHeld.PARASOL

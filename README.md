@@ -15,6 +15,11 @@
   clothes and adds the umbrella; the cap is for UV 6 to under 8 without a rain
   umbrella, and the parasol replaces it from UV 8. A chosen muffler pattern
   shows only on days cold enough for a muffler.
+- Today's person feels the weather first: only the strongest state shows in the
+  face, gesture and hair — pressure notice, wind of 10 m/s or more, umbrella
+  needed, a day-over-day feel change of 6 °C or more (colder or warmer), extreme
+  heat or cold, otherwise a plain face. Hairstyles follow the weather and are no
+  longer picked by hand.
 - A resizable home screen widget with the outing date and forecast acquisition time. Installed widgets share a network-constrained refresh every three hours.
 - A built-in appearance test screen (Settings) to preview every part combination
 - Data: Open-Meteo, with automatic fallback to MET Norway

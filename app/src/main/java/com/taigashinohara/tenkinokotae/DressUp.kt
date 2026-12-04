@@ -28,7 +28,7 @@ enum class DressScarf(val label: String, val art: Int = 0) {
     MUSTARD("からしの玉編み", R.drawable.scarf_mustard)
 }
 
-/** Position of each bare head in the original portrait, relative to the nose. */
+/** Hairstyles follow the weather (PersonMood); the user does not pick them. Position of each bare head in the original portrait, relative to the nose. */
 enum class DressHair(val label: String, val art: Int = 0, val left: Float = 0f, val top: Float = 0f) {
     ORIGINAL("いつもの髪型"),
     CUMULUS("入道雲リーゼント", R.drawable.hair_cumulus, -196f, -6f),
@@ -39,19 +39,18 @@ enum class DressHair(val label: String, val art: Int = 0, val left: Float = 0f, 
 
 internal data class DressUp(
     val top: DressTop = DressTop.AUTO,
-    val scarf: DressScarf = DressScarf.AUTO,
-    val hair: DressHair = DressHair.ORIGINAL
+    val scarf: DressScarf = DressScarf.AUTO
 ) {
     /** A muffler pattern only shows when the weather itself wraps one; 「なし」 always takes it off. */
     fun wear(weather: PersonSpec): PersonSpec = weather.copy(
-        top = top, hair = hair,
+        top = top,
         scarf = if (weather.neck == PersonNeck.MUFFLER) scarf else DressScarf.AUTO,
         neck = if (scarf == DressScarf.NONE) PersonNeck.NONE else weather.neck
     )
 
     fun save(context: Context) {
         preferences(context).edit().putString("top", top.name).putString("scarf", scarf.name)
-            .putString("hair", hair.name).apply()
+            .remove("hair").apply()
     }
 
     companion object {
@@ -61,8 +60,7 @@ internal data class DressUp(
             val saved = preferences(context).all
             return DressUp(
                 DressTop.entries.find { it.name == saved["top"] } ?: DressTop.AUTO,
-                DressScarf.entries.find { it.name == saved["scarf"] } ?: DressScarf.AUTO,
-                DressHair.entries.find { it.name == saved["hair"] } ?: DressHair.ORIGINAL
+                DressScarf.entries.find { it.name == saved["scarf"] } ?: DressScarf.AUTO
             )
         }
     }
@@ -75,20 +73,12 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), 0, dp(20), dp(8))
     }
-    fun previewSpec(outfit: DressUp): PersonSpec {
-        val dressed = outfit.wear(weather)
-        if (outfit.hair == DressHair.ORIGINAL) return dressed
-        return dressed.copy(
-            head = PersonHead.NONE, hat = false, mask = false, sunglasses = false,
-            held = PersonHeld.NONE, umbrella = PersonUmbrella.NONE
-        )
-    }
-    val preview = PersonView(context, previewSpec(selection))
+    val preview = PersonView(context, selection.wear(weather))
     col.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(182)))
     fun choose(new: DressUp) {
         if (selection == new) return
         selection = new
-        preview.spec = previewSpec(new)
+        preview.spec = new.wear(weather)
         new.save(context)
         TenkiWidgetProvider.requestUpdate(context)
     }
@@ -118,15 +108,6 @@ internal fun showDressUp(context: Context, weather: PersonSpec) {
     }
     picker("マフラー（柄は寒い日だけ）", DressScarf.entries.map { it.label }, selection.scarf.ordinal) {
         choose(selection.copy(scarf = DressScarf.entries[it]))
-    }
-    picker("髪型（帽子なし）", DressHair.entries.map { it.label }, selection.hair.ordinal) {
-        choose(selection.copy(hair = DressHair.entries[it]))
-    }
-    if (weather.head != PersonHead.NONE) {
-        col.addView(TextView(context).apply {
-            text = "ホームでは、帽子をかぶっていないときに選んだ髪型が見えます。"
-            setPadding(dp(4), dp(4), dp(4), 0)
-        })
     }
     AlertDialog.Builder(context).setTitle("着せ替え")
         .setView(ScrollView(context).apply { addView(col) })
