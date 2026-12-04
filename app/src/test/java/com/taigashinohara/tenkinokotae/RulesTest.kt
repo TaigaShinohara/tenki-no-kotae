@@ -317,44 +317,4 @@ class RulesTest {
         assertEquals("夜は冷える。羽織りを足して", Rules.gapNote(d))
         assertEquals(null, Rules.gapNote(day()))
     }
-
-    // ---------- v0.1.19: 「今日の人」の追加判定の入力 ----------
-
-    @Test fun daytimeFeelAvg_uses9to18Window() {
-        // apparent = hour: the 9..18 average is (9+18)/2 = 13.5 —
-        // one hour wider than the clothing window (9..17 -> 13.0).
-        val d = day(apparent = { it.toDouble() })
-        assertEquals(13.5, Rules.daytimeFeelAvg(d)!!, 0.001)
-        // Only the hours that exist are averaged (a partial day from
-        // the backup source): hours 15..23 -> the 15..18 slice.
-        val partial = DayForecast(
-            "2026-11-18",
-            (15..23).map { h ->
-                HourEntry(h, h.toDouble(), h.toDouble(), 0, 0.0, 0, 1013.0, 3.0, 50, 0.0)
-            },
-            18.0, 8.0, 16.0, 1.0, "2026-11-18T06:30", "2026-11-18T17:00"
-        )
-        assertEquals(16.5, Rules.daytimeFeelAvg(partial)!!, 0.001)
-        // No window hours at all -> null, and the rules stay silent.
-        val night = DayForecast(
-            "2026-11-18",
-            (19..23).map { h ->
-                HourEntry(h, 10.0, 10.0, 0, 0.0, 0, 1013.0, 3.0, 50, 0.0)
-            },
-            18.0, 8.0, 16.0, 1.0, "2026-11-18T06:30", "2026-11-18T17:00"
-        )
-        assertEquals(null, Rules.daytimeFeelAvg(night))
-        assertEquals(null, Rules.daytimeHumidityAvg(night))
-    }
-
-    @Test fun daytimeHumidityAvg_averagesTheWindow() {
-        val d = DayForecast(
-            "2026-11-18",
-            (0..23).map { h ->
-                HourEntry(h, 15.0, 15.0, 0, 0.0, 0, 1013.0, 3.0, if (h in 9..18) 30 else 90, 0.0)
-            },
-            18.0, 8.0, 16.0, 1.0, "2026-11-18T06:30", "2026-11-18T17:00"
-        )
-        assertEquals(30.0, Rules.daytimeHumidityAvg(d)!!, 0.001)
-    }
 }

@@ -13,7 +13,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Screenshot tests for the 「今日の人」 figure itself, focused on the
  * umbrella area rebuilt in v0.1.32–v0.1.34 (rain umbrella, parasol,
- * raincoat asset, uchiwa). Each case renders a [PersonView] at a fixed size
+ * raincoat asset), plus the hot-day slump. Each case renders a [PersonView] at a fixed size
  * with native graphics, checks the bitmap is not blank, and compares
  * against the golden in src/test/roborazzi.
  */
@@ -69,10 +69,8 @@ class PersonFigureScreenshotTest {
     }
 
     @Test
-    fun rainUmbrella_rank6WithKnitCapAndMask() {
-        val spec = PersonFigure.spec(
-            6, Rules.UmbrellaLevel.NEED, uvMax = 1.0, snow = true, daytimeHumidityAvg = 35.0
-        )
+    fun rainUmbrella_rank6WithKnitCap() {
+        val spec = PersonFigure.spec(6, Rules.UmbrellaLevel.NEED, uvMax = 1.0, snow = true)
         assertEquals(PersonHead.KNITCAP, spec.visibleHead)
         render(spec, "figure_rain_rank6_knitcap.png")
     }
@@ -101,23 +99,17 @@ class PersonFigureScreenshotTest {
     }
 
     @Test
-    fun uchiwa_rank0() {
-        // The fan handle must meet the short-sleeved arm at its grip.
-        val spec = PersonFigure.spec(0, Rules.UmbrellaLevel.NONE, uvMax = 3.0)
-        assertEquals(PersonHeld.UCHIWA, spec.held)
-        render(spec, "figure_uchiwa_rank0.png")
+    fun hotDay_rank0Slumped() {
+        // 猛暑の日は手ぶらの「ぐったり」。
+        val spec = PersonFigure.spec(0, Rules.UmbrellaLevel.NONE, uvMax = 3.0).copy(mood = PersonMood.HOT)
+        assertEquals(PersonHeld.NONE, spec.held)
+        render(spec, "figure_hot_rank0.png")
     }
 
     @Test
     fun coatWithoutScarf() {
         render(PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 1.0).copy(neck = PersonNeck.NONE),
             "figure_coat_without_scarf.png")
-    }
-
-    @Test
-    fun downWithTowel() {
-        render(PersonFigure.spec(6, Rules.UmbrellaLevel.NEED, 1.0, snow = true)
-            .copy(neck = PersonNeck.TOWEL), "figure_down_towel.png")
     }
 
     @Test

@@ -132,7 +132,7 @@ class MainActivityNavigationTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(ScreenshotSupport.findByText(decor, "ニット帽"))
         ScreenshotSupport.drawToBitmap(decor)
-        for (label in listOf("自動", "長袖シャツ", "カーディガン", "サングラスあり", "折りたたみ")) {
+        for (label in listOf("自動", "長袖シャツ", "カーディガン", "折りたたみ")) {
             for (option in ScreenshotSupport.textViews(decor).filter { it.text.toString() == label }) {
                 org.junit.Assert.assertEquals("$label must stay on one line", 1, option.lineCount)
             }
@@ -154,15 +154,15 @@ class MainActivityNavigationTest {
         decor.findViewWithTag<android.view.View>("version").performLongClick()
         for (outfit in listOf("冬コート", "ダウン")) {
             ScreenshotSupport.findByText(decor, outfit)!!.performClick()
-            val pictures = listOf("なし", "マフラー", "タオル").map { choice ->
-                val neckControls = ScreenshotSupport.findByText(decor, "タオル")!!.parent.parent as android.view.ViewGroup
+            val pictures = listOf("なし", "マフラー").map { choice ->
+                val neckControls = ScreenshotSupport.findByText(decor, "マフラー")!!.parent.parent as android.view.ViewGroup
                 ScreenshotSupport.findByText(neckControls, choice)!!.performClick()
                 shadowOf(Looper.getMainLooper()).idle()
                 val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
                 ScreenshotSupport.drawToBitmap(figure)
             }
-            assertTrue("All three neck selections must be visible on outfit $outfit",
-                !pictures[0].sameAs(pictures[1]) && !pictures[1].sameAs(pictures[2]) && !pictures[0].sameAs(pictures[2]))
+            assertTrue("Both neck selections must be visible on outfit $outfit",
+                !pictures[0].sameAs(pictures[1]))
             pictures.forEach { it.recycle() }
         }
     }

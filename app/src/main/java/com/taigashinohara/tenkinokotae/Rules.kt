@@ -109,28 +109,6 @@ object Rules {
     fun daytimeMaxWind(day: DayForecast): Double =
         day.hours.filter { it.hour in 9..17 }.maxOfOrNull { it.wind } ?: 0.0
 
-    /**
-     * 日中（9〜18時）に実在する時間の平均体感温度（v0.1.19、「今日の人」
-     * の首タオル判定の入力）。服装の日中（9〜17時台）とは窓が違う —
-     * こちらは仕様の「9〜18時」をそのまま使う。窓の時間が1件も無い
-     * 日は null（判定は発動しない）。
-     */
-    fun daytimeFeelAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 && it.apparent.isFinite() }
-        if (hs.isEmpty()) return null
-        return hs.map { it.apparent }.average()
-    }
-
-    /**
-     * 日中（9〜18時）に実在する時間の平均湿度（v0.1.19、マスク判定の
-     * 入力）。窓に有効な湿度がない日は null。
-     */
-    fun daytimeHumidityAvg(day: DayForecast): Double? {
-        val hs = day.hours.filter { it.hour in 9..18 && it.humidity in 0..100 }
-        if (hs.isEmpty()) return null
-        return hs.map { it.humidity }.average()
-    }
-
     /** 1日の体感温度の寒暖差。 */
     fun dayNightGap(day: DayForecast): Double {
         if (day.hours.isEmpty()) return 0.0

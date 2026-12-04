@@ -895,10 +895,8 @@ class MainActivity : Activity() {
      */
     private var testOutfit = -1 // 0..6 = rank
     private var testHead = -1 // 0 = なし, 1 = 帽子, 2 = ニット帽
-    private var testMask = -1 // 0 = なし, 1 = あり
-    private var testSung = -1 // 0 = なし, 1 = あり
-    private var testHeld = -1 // 0 = なし, 1 = 傘, 2 = 折りたたみ, 3 = 日傘, 4 = うちわ
-    private var testNeck = -1 // 0 = なし, 1 = マフラー, 2 = タオル
+    private var testHeld = -1 // 0 = なし, 1 = 傘, 2 = 折りたたみ, 3 = 日傘
+    private var testNeck = -1 // 0 = なし, 1 = マフラー
     private var testSky = 0 // 0 = 現在, 1 = 昼, 2 = 夕方, 3 = 夜
     /** True while [forecast] comes from the backup source (MET Norway). */
     private var backupMode = false
@@ -2477,9 +2475,7 @@ class MainActivity : Activity() {
             (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) +
             (if (advice.returnContrast != null) 1 else 0)
         // The person's full variation (v0.1.19): the layered spec
-        // also reads the day's snow codes and the 9–18時 feel /
-        // humidity averages (the knit cap, the neck towel, the
-        // mask). Its top pad (a parasol day needs headroom) is part
+        // also reads the day's snow codes (the knit cap). Its top pad (a parasol day needs headroom) is part
         // of the height budget, so the spec comes before the sizing.
         // Night mode dresses the person for the displayed day —
         // tomorrow (v0.1.36).
@@ -2581,7 +2577,6 @@ class MainActivity : Activity() {
                 PersonHeld.OPEN -> append("、雨傘を持っている")
                 PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
                 PersonHeld.PARASOL -> append("、日傘をさしている")
-                PersonHeld.UCHIWA -> append("、うちわを持っている")
                 PersonHeld.NONE -> Unit
             }
             if (personSpec.mood != PersonMood.NONE) append("、").append(personSpec.mood.description)
@@ -2591,9 +2586,6 @@ class MainActivity : Activity() {
                 PersonHead.NONE -> Unit
             }
             if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
-            if (personSpec.sunglasses) append("、サングラスをかけている")
-            if (personSpec.mask) append("、マスクをしている")
-            if (personSpec.neck == PersonNeck.TOWEL) append("、首にタオルを巻いている")
         }
         // The view is wider than the v0.1.16 half-height and taller
         // by the composition's top pad: the layered props (a parasol
@@ -3731,9 +3723,7 @@ class MainActivity : Activity() {
         autoRank,
         today?.let { Rules.umbrella(it).level } ?: Rules.UmbrellaLevel.NONE,
         today?.uvMax ?: 0.0,
-        snow = today?.hours?.any { it.weatherCode in PersonFigure.SNOW_CODES } ?: false,
-        daytimeFeelAvg = today?.let { Rules.daytimeFeelAvg(it) },
-        daytimeHumidityAvg = today?.let { Rules.daytimeHumidityAvg(it) }
+        snow = today?.hours?.any { it.weatherCode in PersonFigure.SNOW_CODES } ?: false
     )
 
     /**
@@ -3741,7 +3731,7 @@ class MainActivity : Activity() {
      * top half is the day's sky (its time of day switchable) with the
      * person composited by the very same [PersonComposer] at Home's
      * size language; below, one segmented control per slot — 服装 /
-     * 頭 / 顔 / 首 / 持ち物 — each with 自動 first, meaning "whatever
+     * 頭 / 首 / 持ち物 — each with 自動 first, meaning "whatever
      * today's data says". Every tap rebuilds the screen (the app's
      * settings pattern), so the preview is always the current
      * selection. Nothing here is persisted and Home never reads it.
@@ -3825,22 +3815,14 @@ class MainActivity : Activity() {
             testHead = it - 1; showPersonTest()
         }
 
-        label("顔")
-        controlRows(listOf("自動", "なし", "マスクあり"), 2, testMask + 1) {
-            testMask = it - 1; showPersonTest()
-        }
-        controlRows(listOf("自動", "なし", "サングラスあり"), 2, testSung + 1) {
-            testSung = it - 1; showPersonTest()
-        }
-
         label("首")
-        controlRows(listOf("自動", "なし", "マフラー", "タオル"), 2, testNeck + 1) {
+        controlRows(listOf("自動", "なし", "マフラー"), 2, testNeck + 1) {
             testNeck = it - 1; showPersonTest()
         }
 
         label("持ち物")
         controlRows(
-            listOf("自動", "なし", "傘", "折りたたみ", "日傘", "うちわ"),
+            listOf("自動", "なし", "傘", "折りたたみ", "日傘"),
             2, testHeld + 1
         ) { testHeld = it - 1; showPersonTest() }
 
@@ -3884,20 +3866,6 @@ class MainActivity : Activity() {
                 shiver = linked.shiver,
                 sweat = linked.sweat
             )
-            // The fan is the held slot's outfit-linked member: on
-            // 自動 it follows the picked outfit too (the umbrellas
-            // and the parasol are the day's, and stay the day's).
-            if (testHeld < 0 &&
-                (s.held == PersonHeld.UCHIWA || s.held == PersonHeld.NONE)
-            ) {
-                s = s.copy(
-                    held = if (r == 0) {
-                        PersonHeld.UCHIWA
-                    } else {
-                        PersonHeld.NONE
-                    }
-                )
-            }
         }
         if (testHead >= 0) {
             val h = when (testHead) {
@@ -3907,23 +3875,14 @@ class MainActivity : Activity() {
             }
             s = s.copy(head = h, hat = h == PersonHead.CAP)
         }
-        if (testMask >= 0) s = s.copy(mask = testMask == 1)
-        if (testSung >= 0) s = s.copy(sunglasses = testSung == 1)
         if (testNeck >= 0) {
-            s = s.copy(
-                neck = when (testNeck) {
-                    1 -> PersonNeck.MUFFLER
-                    2 -> PersonNeck.TOWEL
-                    else -> PersonNeck.NONE
-                }
-            )
+            s = s.copy(neck = if (testNeck == 1) PersonNeck.MUFFLER else PersonNeck.NONE)
         }
         if (testHeld >= 0) {
             val held = when (testHeld) {
                 1 -> PersonHeld.OPEN
                 2 -> PersonHeld.FOLDED
                 3 -> PersonHeld.PARASOL
-                4 -> PersonHeld.UCHIWA
                 else -> PersonHeld.NONE
             }
             s = s.copy(

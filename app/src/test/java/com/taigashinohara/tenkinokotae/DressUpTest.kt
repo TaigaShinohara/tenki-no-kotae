@@ -82,7 +82,7 @@ class DressUpTest {
         val above = PersonComposer.headroom(spec).toInt()
         val half = if (spec.held == PersonHeld.OPEN || spec.held == PersonHeld.PARASOL) {
             if (spec.mood == PersonMood.WIND) 420 else 327
-        } else if (spec.held == PersonHeld.UCHIWA) 316 else 235
+        } else 235
         // 状態の髪が横や上にはみ出す姿は、比較する2枚が同じ大きさになればよい。
         val width = half * 2 + 12
         val height = 1024 + above + 12
@@ -301,7 +301,6 @@ class DressUpTest {
         assertFalse(dialogViews.first { it.contentDescription == "服、標準" }.isSelected)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(PersonHeld.NONE, preview.spec.held)
-        assertFalse(preview.spec.sunglasses)
         assertEquals(DressTop.CABLE, preview.spec.top)
         assertEquals(DressScarf.AUTO, preview.spec.scarf)
         assertFalse(preview.spec.neck == PersonNeck.MUFFLER)
