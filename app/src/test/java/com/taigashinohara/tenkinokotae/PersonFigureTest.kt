@@ -101,28 +101,29 @@ class PersonFigureTest {
         // parts as homeFixedHeightDp sums them (340dp = column
         // padding + city 53, the screenshot's two-line conclusion
         // 98, a gap note 34, chips at a two-line answer 96, two
-        // small lines 59) leave 360dp; the person takes 60% of it —
-        // about 200dp, up from the fixed 148dp step.
-        assertEquals(216, PersonFigure.heightDp(700f, 340f))
+        // small lines 59) leave 360dp; since v0.1.50 the person
+        // takes 85% of it (306dp), which overshoots the band, so
+        // the maximum answers — up from 216dp at the old 60% share.
+        assertEquals(290, PersonFigure.heightDp(700f, 340f))
     }
 
     @Test fun height_minimumColumnTypicalDay() {
         // The minimum column (620dp), same typical day: 280dp left,
-        // 60% is 168 — the smaller screen still gets a present
-        // figure, not the old 128dp step.
-        assertEquals(168, PersonFigure.heightDp(620f, 340f))
+        // 85% is 238 — the smaller screen still gets a present
+        // figure, up from 168dp at the old share.
+        assertEquals(238, PersonFigure.heightDp(620f, 340f))
     }
 
     @Test fun height_lightDayHitsTheMaximum() {
         // The v0.1.17 screenshot's own day (no gap note: fixed
-        // 306dp) in the standard column leaves 394dp; 60% of it
+        // 306dp) in the standard column leaves 394dp; 85% of it
         // overshoots the band, so the maximum answers.
         assertEquals(
             PersonFigure.HEIGHT_MAX_DP,
             PersonFigure.heightDp(700f, 306f)
         )
-        // The same light day in the minimum column: 188dp.
-        assertEquals(188, PersonFigure.heightDp(620f, 306f))
+        // The same light day in the minimum column: 267dp.
+        assertEquals(267, PersonFigure.heightDp(620f, 306f))
     }
 
     @Test fun height_fitCapBeatsMinimumOnTheFullestDay() {
@@ -284,7 +285,7 @@ class PersonFigureTest {
         // A parasol day: the person shrinks so person + pad still
         // fits the same share of the leftover.
         val h = PersonFigure.heightDp(700f, 340f, 0.34f)
-        assertEquals(161, h)
+        assertEquals(228, h)
         assertTrue(340f + h * 1.34f <= 700f)
         // And never overflows the column, pad included.
         for (column in listOf(500f, 620f, 700f, 800f)) {

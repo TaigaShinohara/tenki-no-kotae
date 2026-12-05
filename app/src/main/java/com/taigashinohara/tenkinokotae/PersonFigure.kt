@@ -209,14 +209,19 @@ object PersonFigure {
 
     // ---- Home size of the person (v0.1.18) ----
 
-    /** Share of the column's leftover height the person takes. */
-    const val HEIGHT_SHARE = 0.60f
+    /** Share of the column's leftover height the person takes.
+     * 0.60 until v0.1.49; the user asked for a clearly bigger
+     * figure (v0.1.50), so the person now takes 0.85 of the
+     * leftover and the two sky spacers share what remains. The
+     * fit cap below still wins whenever the leftover is tight,
+     * so small screens keep the whole figure in view. */
+    const val HEIGHT_SHARE = 0.85f
 
     /** The person's height band (dp): the share result is clamped
      * into it, so short columns still get a present figure and tall
      * ones do not grow the person without bound. */
     const val HEIGHT_MIN_DP = 150
-    const val HEIGHT_MAX_DP = 230
+    const val HEIGHT_MAX_DP = 290
 
     /** Free space (dp) the fit cap always leaves in the column, so
      * the fixed parts' small measurement slack (font padding and
