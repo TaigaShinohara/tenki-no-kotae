@@ -2728,7 +2728,7 @@ class MainActivity : Activity() {
         })
         // The day's own figure, large: the same layered spec Home
         // is wearing right now, composer pad included.
-        val figureH = 280
+        val figureH = 260
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -2757,8 +2757,8 @@ class MainActivity : Activity() {
                 text = line
                 textSize = 15f
                 setTextColor(ink)
-                lineHeight = dp(23)
-                setPadding(0, dp(5), 0, dp(5))
+                lineHeight = dp(22)
+                setPadding(0, dp(4), 0, dp(4))
             })
         }
         col.addView(sectionCard(points))
@@ -3758,7 +3758,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.49（プロトタイプ）"
+            text = "天気のこたえ v0.1.50（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
