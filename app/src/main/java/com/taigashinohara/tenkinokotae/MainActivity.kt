@@ -2569,6 +2569,10 @@ class MainActivity : Activity() {
         }
         val person = PersonView(this, personSpec)
         if (weatherPerson == null) personRow.visibility = View.GONE
+        // Tapping the figure opens its introduction (v0.1.50, the
+        // user's request). The whole figure is the tap target; the
+        // intro shows this same day's spec.
+        person.setOnClickListener { showPersonIntro(personSpec) }
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
             if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
@@ -2704,6 +2708,69 @@ class MainActivity : Activity() {
             stageIn(intro)
         }
 
+    }
+
+    /**
+     * 「今日の人」の紹介 (v0.1.50): Home で人物をタップすると開く。
+     * その日の姿のまま大きな全身像で迎え、要点だけを短い行で置く。
+     * 戻り方は見た目テストと同じ作法（下部のボタンで前の画面へ）。
+     * 空はホームのものをそのまま引き継ぐ。
+     */
+    private fun showPersonIntro(spec: PersonSpec) {
+        val col = column()
+        col.addView(TextView(this).apply {
+            text = "今日の人"
+            textSize = 30f
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, 0)
+            skyHalo(this)
+        })
+        // The day's own figure, large: the same layered spec Home
+        // is wearing right now, composer pad included.
+        val figureH = 280
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val pv = PersonView(this, spec)
+        pv.contentDescription = "今日の人の全身像"
+        row.addView(
+            pv,
+            LinearLayout.LayoutParams(
+                dp((figureH * 0.66f).roundToInt()),
+                dp((figureH * (1f + PersonFigure.padTopRatio(spec))).roundToInt())
+            )
+        )
+        col.addView(row)
+        // The points, one short line each — what the figure is and
+        // how it behaves, in the implementation's own terms.
+        val points = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listOf(
+            "毎朝、天気に合わせて着替えて待っている",
+            "着ている服が、その日の「どうしたらいいか」の答え",
+            "表情や仕草は、空と気圧で変わる。気圧が低い日は、頭が重そうにしている",
+            "着せ替えで変えられるのは、色と柄だけ。形は天気のまま"
+        ).forEach { line ->
+            points.addView(TextView(this).apply {
+                text = line
+                textSize = 15f
+                setTextColor(ink)
+                lineHeight = dp(23)
+                setPadding(0, dp(5), 0, dp(5))
+            })
+        }
+        col.addView(sectionCard(points))
+        val back = primaryButton("ホームにもどる") { showScreen(0) }
+        val backLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        backLp.topMargin = dp(28)
+        back.layoutParams = backLp
+        col.addView(back)
+        content.removeAllViews()
+        content.addView(scrollOf(col).apply { tag = "person-intro-scroll" })
     }
 
     /**
