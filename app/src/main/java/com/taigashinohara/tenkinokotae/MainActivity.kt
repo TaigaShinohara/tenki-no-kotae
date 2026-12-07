@@ -37,6 +37,11 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Presentation follows docs/ART_DIRECTION.md (確定 2026-11-18) and the
@@ -739,6 +744,16 @@ class MainActivity : Activity() {
          */
         internal var nowMillis: () -> Long = System::currentTimeMillis
 
+        /**
+         * Test seam (v0.1.51), the same pattern as [nowMillis]: the
+         * factory for the on-device AI client behind Home's
+         * 「今日のひとこと」. Production always builds the ML Kit
+         * client; the screen tests substitute a fake so the AI line's
+         * present / absent forms render deterministically without
+         * AICore (docs/FEATURE_v0.1.51.md).
+         */
+        internal var aiClientFactory: () -> OnDeviceTextClient = { MlKitNanoClient() }
+
         /** Today in Asia/Tokyo, as read through the [nowMillis] seam. */
         private fun nowTokyo() = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo).toLocalDateTime()
         internal fun todayTokyo(): LocalDate = nowTokyo().toLocalDate()
@@ -870,6 +885,20 @@ class MainActivity : Activity() {
 
     private lateinit var tabButtons: List<TabButton>
     private val prefs by lazy { ForecastStore.preferences(this) }
+
+    // ---------- 端末AI (v0.1.51) ----------
+    // The one AI surface: Home's 「今日のひとこと」 line and the
+    // Settings section that prepares / tests the model. Everything
+    // runs on this scope (cancelled in onDestroy); every failure
+    // lands as "no line" on Home, never as an error screen.
+    private val aiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val aiBackend by lazy {
+        OnDeviceAiBackend(aiClientFactory(), SharedPrefsAiStore(prefs))
+    }
+    /** Invalidates a pending AI line when Home is rebuilt. */
+    private var homeGen = 0
+    /** Invalidates pending Settings AI updates when the screen is rebuilt. */
+    private var settingsGen = 0
 
     private var forecast: Forecast? = null
     private var forecastError: String? = null
@@ -1169,6 +1198,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         ++loadGeneration
         for (gen in liveConnections.keys.toList()) stopGeneration(gen)
+        aiScope.cancel()
         super.onDestroy()
     }
 
@@ -1831,6 +1861,75 @@ class MainActivity : Activity() {
         return row
     }
 
+    /** Home's AI line holder: the sentence plus its source badge. */
+    private class HitokotoRow(val root: LinearLayout, val text: TextView)
+
+    /**
+     * The 「今日のひとこと」 row (v0.1.51): one quiet line in the
+     * small-line voice, with a small 端末AI pill that names where
+     * the sentence came from. Starts GONE — it only ever appears
+     * carrying a real, validated AI sentence.
+     */
+    private fun hitokotoRow(): HitokotoRow {
+        val sentence = TextView(this).apply {
+            textSize = 14f
+            setTextColor(ink)
+            if (fontScale() <= 1f) lineHeight = dp(22)
+            skyHaloSmall(this)
+        }
+        val badge = TextView(this).apply {
+            text = "端末AI"
+            textSize = 10.5f
+            setTextColor(sub)
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(withAlpha(accent, 30))
+            }
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+            addView(
+                sentence,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                badge,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(8) }
+            )
+        }
+        return HitokotoRow(root, sentence)
+    }
+
+    /**
+     * Fills the AI row for [facts]: instantly from the backend's
+     * sentence cache when this day was already written, otherwise
+     * asynchronously — and only onto the row if Home has not been
+     * rebuilt since (a stale sentence never lands on a new day).
+     */
+    private fun loadAiComment(facts: DayFacts, row: HitokotoRow) {
+        aiBackend.cachedComment(facts)?.let { cached ->
+            row.text.text = cached
+            row.root.visibility = View.VISIBLE
+            return
+        }
+        val gen = ++homeGen
+        aiScope.launch {
+            val result = aiBackend.generateComment(facts)
+            if (gen != homeGen || currentTab != 0) return@launch
+            if (result is OnDeviceAiBackend.CommentResult.Generated) {
+                row.text.text = result.text
+                row.root.visibility = View.VISIBLE
+            }
+        }
+    }
+
     private data class ConclusionFit(val sizeSp: Float, val text: String)
 
     /**
@@ -2459,6 +2558,42 @@ class MainActivity : Activity() {
                 tighten.add { topPadding(2) }
             })
         }
+        // ---- 今日のひとこと (v0.1.51): the day's one AI line, at
+        // the foot of the headline block. It is built from the day's
+        // measured facts only, and the core answers (diff /
+        // pressure / clothing / umbrella / sunscreen) stay
+        // rule-based whatever the AI does. The row starts hidden
+        // and appears only when the on-device AI actually produced
+        // a validated sentence — on every other device or day Home
+        // is exactly what it was: the fallback is "no line", never
+        // a substitute sentence (docs/FEATURE_v0.1.51.md). ----
+        val feelTemps = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite)
+        val facts = DayFacts(
+            dayWord = dispWord,
+            baseWord = base,
+            diffWord = diffText,
+            weatherWord = dayWeatherCode(disp)?.let(::weatherWordForCode) ?: "不明",
+            feelMinC = feelTemps.minOrNull()?.roundToInt(),
+            feelMaxC = feelTemps.maxOrNull()?.roundToInt(),
+            rain = when {
+                umb == null -> "不明"
+                umb.level == Rules.UmbrellaLevel.NONE -> "なし"
+                else -> umb.note.ifEmpty { "雨の予報" }
+            },
+            pressureWord = pres.headline,
+            uvWord = when (val uv = advice.uvMax) {
+                null -> "不明"
+                else -> when {
+                    uv < 3.0 -> "弱い"
+                    uv < 6.0 -> "ふつう"
+                    uv < 8.0 -> "強い"
+                    else -> "とても強い"
+                }
+            }
+        )
+        val hitokoto = hitokotoRow()
+        headlineGroup.addView(hitokoto.root)
+        loadAiComment(facts, hitokoto)
         col.addView(headlineGroup)
         intro.add(headlineGroup)
 
@@ -3743,6 +3878,107 @@ class MainActivity : Activity() {
                 showScreen(2)
             }
         ))
+
+        // 端末AI (v0.1.51): the guide's three-piece set — status,
+        // 「モデルを準備」 (the only place a model download can
+        // start; the normal flow never downloads on its own), and
+        // 「生成を試す」. The last failure's diagnostics detail is
+        // readable here and only here: user-facing copy elsewhere
+        // never carries a raw native message.
+        col.addView(sectionLabel("端末AI", IconKind.CHART))
+        col.addView(sectionDesc("使える端末では、ホームに「今日のひとこと」が1行出ます"))
+        val aiStatusText = TextView(this).apply {
+            text = "状態を確認しています…"
+            textSize = 14f; setTextColor(ink)
+            lineHeight = dp(22)
+            skyHaloSmall(this)
+        }
+        val aiNoteText = TextView(this).apply {
+            textSize = 13f; setTextColor(sub)
+            lineHeight = dp(20)
+            skyHaloSmall(this)
+        }
+        val aiErrorText = TextView(this).apply {
+            textSize = 12f; setTextColor(sub)
+            lineHeight = dp(18)
+            skyHaloSmall(this)
+        }
+        lateinit var prepareAiButton: Button
+        lateinit var tryAiButton: Button
+        fun refreshAiError() {
+            aiErrorText.text =
+                aiBackend.lastErrorDetail?.let { "直近のエラー（診断用）: $it" }.orEmpty()
+        }
+        fun refreshAiStatus() {
+            val gen = ++settingsGen
+            aiScope.launch {
+                val check = aiBackend.status()
+                if (gen != settingsGen || currentTab != 2) return@launch
+                aiStatusText.text = "状態: ${check.reason}"
+                prepareAiButton.isEnabled =
+                    check.status == OnDeviceStatus.NEEDS_DOWNLOAD ||
+                        check.status == OnDeviceStatus.CHECK_FAILED
+                refreshAiError()
+            }
+        }
+        prepareAiButton = primaryButton("モデルを準備") {
+            val gen = ++settingsGen
+            prepareAiButton.isEnabled = false
+            aiNoteText.text = "ダウンロードを始めます…"
+            aiScope.launch {
+                val ok = aiBackend.prepareModel { event ->
+                    if (gen != settingsGen || currentTab != 2) return@prepareModel
+                    aiNoteText.text = when (event) {
+                        is DownloadEvent.Started -> "ダウンロード中…"
+                        is DownloadEvent.Progress -> {
+                            val pct = if (event.totalBytes > 0) {
+                                (event.downloadedBytes * 100 / event.totalBytes).toInt()
+                            } else {
+                                -1
+                            }
+                            if (pct >= 0) "ダウンロード中… $pct%" else "ダウンロード中…"
+                        }
+                        is DownloadEvent.Completed -> "準備ができました"
+                        is DownloadEvent.Failed -> "ダウンロードできませんでした"
+                    }
+                }
+                if (gen != settingsGen || currentTab != 2) return@launch
+                if (ok) aiNoteText.text = "準備ができました"
+                refreshAiError()
+                refreshAiStatus()
+            }
+        }
+        tryAiButton = primaryButton("生成を試す") {
+            val gen = ++settingsGen
+            tryAiButton.isEnabled = false
+            aiNoteText.text = "生成しています…"
+            aiScope.launch {
+                val outcome = try {
+                    "生成できました: ${aiBackend.verifyGeneration()}"
+                } catch (e: AiException) {
+                    "生成できませんでした"
+                }
+                if (gen != settingsGen || currentTab != 2) return@launch
+                aiNoteText.text = outcome
+                tryAiButton.isEnabled = true
+                refreshAiError()
+            }
+        }
+        col.addView(sectionCard(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(aiStatusText)
+            addView(prepareAiButton)
+            addView(
+                tryAiButton,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            )
+            addView(aiNoteText)
+            addView(aiErrorText)
+        }))
+        refreshAiError()
+        refreshAiStatus()
 
         col.addView(sectionLabel("着せ替え", IconKind.TEE))
         col.addView(sectionCard(primaryButton("服を選ぶ") {
