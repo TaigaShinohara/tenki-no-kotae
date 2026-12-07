@@ -1,0 +1,150 @@
+package com.taigashinohara.tenkinokotae
+
+import android.os.Looper
+import android.view.View
+import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Home's 「今日のひとこと」 (v0.1.51): with a working on-device AI
+ * (a fake client through the aiClientFactory seam) the line and
+ * its 端末AI badge appear under the headline block; without one
+ * the home is exactly the pre-AI home — no line, no placeholder.
+ * The AI-present bitmap is written out as an actual for visual
+ * inspection (not a golden: the line is device-dependent by
+ * design, so there is nothing stable to pin).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
+class MainActivityAiCommentTest {
+
+    private class FakeAiClient(
+        private val status: OnDeviceStatus,
+        private val sentence: String = "冷たい空気が気持ちいい、温かくして出かけたい一日です"
+    ) : OnDeviceTextClient {
+        override suspend fun checkStatus(): OnDeviceStatus = status
+        override suspend fun download(onEvent: (DownloadEvent) -> Unit) {
+            onEvent(DownloadEvent.Completed)
+        }
+        override suspend fun generate(prompt: String): String = sentence
+    }
+
+    @Before
+    fun setUp() {
+        ScreenshotSupport.repinClock()
+        val app = RuntimeEnvironment.getApplication()
+        android.provider.Settings.Global.putFloat(
+            app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f
+        )
+        ScreenshotSupport.seedSunnyCache(app)
+    }
+
+    @After
+    fun tearDown() {
+        MainActivity.aiClientFactory = { MlKitNanoClient() }
+    }
+
+    private fun launch(): MainActivity {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        ScreenshotSupport.awaitSettled(activity)
+        ScreenshotSupport.repinClock()
+        return activity
+    }
+
+    /** Pumps the main looper until [text] shows on screen (the AI line lands asynchronously). */
+    private fun awaitText(activity: MainActivity, text: String, timeoutMs: Long = 20_000): View? {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val found = ScreenshotSupport.textViews(activity.window.decorView)
+                .firstOrNull { it.text?.toString() == text && it.isShown }
+            if (found != null) return found
+            Thread.sleep(50)
+        }
+        return null
+    }
+
+    @Test
+    fun home_aiAvailable_lineAndBadgeAppear() {
+        MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.AVAILABLE) }
+        val activity = launch()
+        val sentence = "冷たい空気が気持ちいい、温かくして出かけたい一日です"
+        val line = awaitText(activity, sentence)
+        assertNotNull("the AI line should appear", line)
+        val badge = awaitText(activity, "端末AI")
+        assertNotNull("the source badge should appear with it", badge)
+        // The core answers are untouched by the AI's presence.
+        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "気圧 安定"))
+
+        ScreenshotSupport.repinClock()
+        val decor = activity.window.decorView
+        ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().forEach {
+            it.clockMillis = ScreenshotSupport::fixedNowMillis
+        }
+        val bitmap = ScreenshotSupport.drawToBitmap(decor)
+        ScreenshotSupport.assertNotBlank(bitmap, "home_ai")
+        val outDir = File("build/outputs/roborazzi").apply { mkdirs() }
+        File(outDir, "home_ai_actual.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test
+    fun home_aiUnavailable_noLineNoBadge() {
+        MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.UNAVAILABLE) }
+        val activity = launch()
+        // Give the (refused) flow its chance to land, then verify
+        // nothing AI-shaped is on screen.
+        Thread.sleep(300)
+        shadowOf(Looper.getMainLooper()).idle()
+        val decor = activity.window.decorView
+        assertNull(
+            "no AI sentence on an unavailable device",
+            ScreenshotSupport.textViews(decor).firstOrNull {
+                it.text?.toString() == "冷たい空気が気持ちいい、温かくして出かけたい一日です" && it.isShown
+            }
+        )
+        assertNull(
+            "the badge never shows without a sentence",
+            ScreenshotSupport.textViews(decor).firstOrNull {
+                it.text?.toString() == "端末AI" && it.isShown
+            }
+        )
+        assertNotNull(
+            "the pre-AI home is intact",
+            ScreenshotSupport.findByText(decor, "気圧 安定")
+        )
+    }
+
+    @Test
+    fun settings_aiSection_showsStatusAndButtons() {
+        MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.NEEDS_DOWNLOAD) }
+        val activity = launch()
+        val settings = ScreenshotSupport.findByContentDescription(activity.window.decorView, "設定")
+        assertNotNull("settings tab not found", settings)
+        settings!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val status = awaitText(activity, "状態: モデルが未準備です")
+        assertNotNull("the AI section reports the status", status)
+        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "端末AI"))
+        assertTrue(
+            "both action buttons are present",
+            ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "モデルを準備" } &&
+                ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "生成を試す" }
+        )
+    }
+}
