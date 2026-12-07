@@ -242,6 +242,79 @@ class OnDeviceAiBackendTest {
         assertNotNull(be.lastErrorDetail)
     }
 
+    // ---------- 詳しい解説 (v0.1.52): the same machine, wider facts ----------
+
+    private val detailFacts = DayDetailFacts(
+        base = facts,
+        clothingWord = "長袖シャツ ＋ 薄手カーディガン（長袖＋羽織りで）",
+        umbrellaWord = null,
+        sunscreenWord = null,
+        rainTimeline = "雨の時間帯はない（雨の予報はない）",
+        feelTimeline = "朝は約9℃、昼は約14℃、夜は約10℃の体感",
+        pressureDetail = "状態は「安定」。6時間で大きな変化はない",
+        diffDetail = null
+    )
+
+    /** A valid explanation for [detailFacts]: long enough, no digits, no forbidden words. */
+    private val validExplanation =
+        "朝の空気はひんやりしていても、日が昇るにつれて体感は穏やかに持ち上がります。" +
+            "昼間は日差しが届いて、朝の服装のままでも寒さは和らぎます。" +
+            "夕方からは空気が少しずつゆるむので、帰り道は朝ほど身構えなくて大丈夫です。" +
+            "気圧は落ち着いた動きで、体調への負担は小さめかもしれません。"
+
+    @Test
+    fun generateExplanation_available_generatesAndCaches() = runBlocking {
+        val client = FakeClient().apply { onGenerate = { validExplanation } }
+        val be = backend(client)
+        val first = be.generateExplanation(detailFacts)
+        assertTrue(first is OnDeviceAiBackend.CommentResult.Generated)
+        assertEquals(validExplanation, (first as OnDeviceAiBackend.CommentResult.Generated).text)
+        assertEquals(validExplanation, be.cachedExplanation(detailFacts))
+        val second = be.generateExplanation(detailFacts)
+        assertTrue(second is OnDeviceAiBackend.CommentResult.Generated)
+        assertEquals("the same facts are explained once", 1, client.generateCalls)
+    }
+
+    @Test
+    fun generateExplanation_needsDownload_neverGenerates() = runBlocking {
+        val client = FakeClient().apply {
+            onCheck = { OnDeviceStatus.NEEDS_DOWNLOAD }
+            onGenerate = { validExplanation }
+        }
+        val be = backend(client)
+        assertTrue(be.generateExplanation(detailFacts) is OnDeviceAiBackend.CommentResult.Unavailable)
+        assertEquals(0, client.generateCalls)
+        assertEquals(0, client.downloadCalls)
+    }
+
+    @Test
+    fun generateExplanation_invalidText_retriedThenUnavailable() = runBlocking {
+        val client = FakeClient().apply {
+            onGenerate = { "頭痛がしやすいので薬を飲んでください。" + "あ".repeat(100) }
+        }
+        val be = backend(client)
+        val result = be.generateExplanation(detailFacts)
+        assertTrue("a refused explanation is never shown", result is OnDeviceAiBackend.CommentResult.Unavailable)
+        assertEquals(2, client.generateCalls)
+        assertEquals(null, be.cachedExplanation(detailFacts))
+    }
+
+    @Test
+    fun generateExplanation_cacheHit_needsNoClient() = runBlocking {
+        val store = MapStore()
+        val writer = FakeClient().apply { onGenerate = { validExplanation } }
+        backend(writer, store).generateExplanation(detailFacts)
+        val deadClient = FakeClient().apply {
+            onCheck = { throw AiException("must not be called") }
+            onGenerate = { throw AiException("must not be called") }
+        }
+        val be = backend(deadClient, store)
+        val result = be.generateExplanation(detailFacts)
+        assertTrue(result is OnDeviceAiBackend.CommentResult.Generated)
+        assertEquals(0, deadClient.checkCalls)
+        assertEquals(0, deadClient.generateCalls)
+    }
+
     @Test
     fun verifyGeneration_returnsSentence() = runBlocking {
         val client = FakeClient()
