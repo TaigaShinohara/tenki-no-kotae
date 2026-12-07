@@ -3,6 +3,18 @@ package com.taigashinohara.tenkinokotae
 import java.security.MessageDigest
 
 /**
+ * 病名と、薬・医療の指示に触れる語。端末AIの文はこれらを含むものを
+ * 出さない（アプリの不文律： 確率表現のみ、病名・薬の指示なし —
+ * 気圧の判定と同じ約束をAIの文にも課す）。ひとこと
+ * （[HitokotoValidator]）と詳しい解説（ExplainValidator、
+ * AiExplain.kt）で共有する。
+ */
+internal val AI_FORBIDDEN_WORDS = listOf(
+    "薬", "服用", "病院", "受診", "診断", "治療",
+    "頭痛", "片頭痛", "熱中症", "風邪", "インフルエンザ", "コロナ", "うつ病"
+)
+
+/**
  * 「今日のひとこと」の材料・プロンプト・検証 (v0.1.51)。
  *
  * The one AI-written line on Home. Everything in this file is pure
@@ -109,16 +121,6 @@ object HitokotoValidator {
     const val MAX_CHARS = 60
 
     /**
-     * 病名と、薬・医療の指示に触れる語。これらを含む文は出さない
-     * （アプリの不文律: 確率表現のみ、病名・薬の指示なし —
-     * 気圧の判定と同じ約束をAIの文にも課す）。
-     */
-    private val forbidden = listOf(
-        "薬", "服用", "病院", "受診", "診断", "治療",
-        "頭痛", "片頭痛", "熱中症", "風邪", "インフルエンザ", "コロナ", "うつ病"
-    )
-
-    /**
      * Cleans a raw model output into a showable sentence, or
      * returns null when it must not be shown: empty, over the cap,
      * a forbidden word, or a digit that appears in no fact (an
@@ -131,7 +133,7 @@ object HitokotoValidator {
         text = text.trim('「', '」', '『', '』', '"', '“', '”', ' ', '　')
         if (text.isEmpty()) return null
         if (text.length > MAX_CHARS) return null
-        if (forbidden.any { text.contains(it) }) return null
+        if (AI_FORBIDDEN_WORDS.any { text.contains(it) }) return null
         val allowed = facts.allowedNumbers()
         val invented = Regex("\\d+").findAll(text)
             .mapNotNull { it.value.toIntOrNull() }
