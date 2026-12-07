@@ -79,7 +79,13 @@ android {
             if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
         }
         release {
+            // R8 stays explicitly OFF (v0.1.51): ML Kit GenAI's
+            // classes must not be rewritten — R8 conversion breaks
+            // the AICore link and on-device generation fails only in
+            // release builds (the house guide's hardest-won lesson,
+            // docs/FEATURE_v0.1.51.md).
             isMinifyEnabled = false
+            isShrinkResources = false
             if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
         }
     }
@@ -103,6 +109,14 @@ android {
 
 dependencies {
     implementation("androidx.work:work-runtime:2.9.0")
+    // On-device AI (v0.1.51): ML Kit GenAI Prompt (Gemini Nano via
+    // AICore) for Home's 「今日のひとこと」 line only — the same
+    // coordinates personal-color-check v1.9.0 ships. The client
+    // talks to the on-device AICore service; generation never
+    // leaves the device. Coroutines are pinned to the version
+    // genai-prompt itself resolves against.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
     // Real org.json for local unit tests (android.jar's copy is a stub whose
     // methods throw); lets the MET adapter parse tests run on the JVM.
