@@ -14,9 +14,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * Ported from the house guide （端末AI組み込みガイド） to Kotlin:
  * an abstract client, a state machine over it, and the rule that
- * every failure falls back — the AI is a garnish on Home's
- * 「今日のひとこと」 line only; the day's answers (前日比・気圧・
- * 服装・傘・日焼け止め） stay rule-based whatever happens here.
+ * every failure falls back — the AI writes only Home's
+ * 「今日のひとこと」 line and the Detail screen's 「端末AIの解説」
+ * (v0.1.52); the day's answers (前日比・気圧・服装・傘・
+ * 日焼け止め） stay rule-based whatever happens here.
  *
  * - Status is one of four: AVAILABLE / NEEDS_DOWNLOAD /
  *   UNAVAILABLE / CHECK_FAILED. A failed status check does not end
@@ -143,7 +144,8 @@ class MlKitNanoClient : OnDeviceTextClient {
 
 /**
  * The state machine (the guide's OnDeviceBackend, reduced to the
- * one generation this app needs). All entry points are safe to
+ * generations this app needs: the one-liner and the explanation,
+ * both served by the one flow). All entry points are safe to
  * call from any state: the worst outcome is [CommentResult.Unavailable],
  * never an exception (except coroutine cancellation, which propagates).
  */
@@ -219,8 +221,21 @@ class OnDeviceAiBackend(
         return Check(result, reasonFor(result))
     }
 
+    /**
+     * The settled status, if one is already known (memory or
+     * prefs) — no client contact, no waiting. The Detail screen
+     * uses it to decide whether an AI card is worth showing in its
+     * 生成中 state at all: a device already settled as UNAVAILABLE
+     * or NEEDS_DOWNLOAD never flashes a card that can only vanish.
+     */
+    fun knownStatus(): OnDeviceStatus? = cachedStatus()
+
     /** A generated sentence already cached for these facts, if any (no client contact). */
     fun cachedComment(facts: DayFacts): String? = store.get(KEY_COMMENT_PREFIX + facts.cacheKey())
+
+    /** A generated explanation already cached for these facts, if any (no client contact). */
+    fun cachedExplanation(facts: DayDetailFacts): String? =
+        store.get(KEY_EXPLAIN_PREFIX + facts.cacheKey())
 
     /**
      * Home's one line. Generates at most once per facts (the result
@@ -230,13 +245,43 @@ class OnDeviceAiBackend(
      */
     suspend fun generateComment(facts: DayFacts): CommentResult {
         cachedComment(facts)?.let { return CommentResult.Generated(it) }
-        val prompt = HitokotoPrompt.build(facts)
+        return generateViaStatus(KEY_COMMENT_PREFIX + facts.cacheKey(), HitokotoPrompt.build(facts)) { raw ->
+            HitokotoValidator.clean(raw, facts)
+        }
+    }
+
+    /**
+     * The Detail screen's 「端末AIの解説」 (v0.1.52): the same
+     * contract as [generateComment], over the wider facts — at
+     * most one generation per facts, cached under the facts' hash,
+     * never a download, and every failure lands as Unavailable,
+     * which the caller reads as "no card today".
+     */
+    suspend fun generateExplanation(facts: DayDetailFacts): CommentResult {
+        cachedExplanation(facts)?.let { return CommentResult.Generated(it) }
+        return generateViaStatus(KEY_EXPLAIN_PREFIX + facts.cacheKey(), ExplainPrompt.build(facts)) { raw ->
+            ExplainValidator.clean(raw, facts)
+        }
+    }
+
+    /**
+     * The shared generation flow behind both AI surfaces: check
+     * the status, generate under it (with the retry policy), and
+     * cache the cleaned text under [cacheKey]. A CHECK_FAILED
+     * status is probed with a direct generation — the guide's
+     * rescue for devices whose check API fails while generation
+     * works — and a successful probe settles the status as
+     * AVAILABLE.
+     */
+    private suspend fun generateViaStatus(
+        cacheKey: String,
+        prompt: String,
+        clean: (String) -> String?
+    ): CommentResult {
         val check = status()
         return when (check.status) {
-            OnDeviceStatus.AVAILABLE -> generateWithRetry(prompt) { raw ->
-                HitokotoValidator.clean(raw, facts)
-            }?.let { text ->
-                store.put(KEY_COMMENT_PREFIX + facts.cacheKey(), text)
+            OnDeviceStatus.AVAILABLE -> generateWithRetry(prompt, clean)?.let { text ->
+                store.put(cacheKey, text)
                 CommentResult.Generated(text)
             } ?: CommentResult.Unavailable("生成できませんでした")
 
@@ -244,14 +289,10 @@ class OnDeviceAiBackend(
                 CommentResult.Unavailable(check.reason)
 
             OnDeviceStatus.CHECK_FAILED -> {
-                // Probe (the guide's rescue): the status API failed,
-                // but generation itself may work on this device.
-                val text = generateWithRetry(prompt) { raw ->
-                    HitokotoValidator.clean(raw, facts)
-                }
+                val text = generateWithRetry(prompt, clean)
                 if (text != null) {
                     cacheStatus(OnDeviceStatus.AVAILABLE)
-                    store.put(KEY_COMMENT_PREFIX + facts.cacheKey(), text)
+                    store.put(cacheKey, text)
                     CommentResult.Generated(text)
                 } else {
                     CommentResult.Unavailable(reasonFor(OnDeviceStatus.CHECK_FAILED))
@@ -351,5 +392,6 @@ class OnDeviceAiBackend(
         private const val KEY_STATE = "ai_state"
         private const val KEY_LAST_ERROR = "ai_last_error"
         private const val KEY_COMMENT_PREFIX = "ai_comment_"
+        private const val KEY_EXPLAIN_PREFIX = "ai_explain_"
     }
 }
