@@ -61,9 +61,11 @@ class AiExplainTest {
             feelTimeline = null, diffDetail = null
         )
         val prompt = ExplainPrompt.build(bare)
-        assertTrue(!prompt.contains("服装の答え"))
-        assertTrue(!prompt.contains("傘の答え"))
-        assertTrue(!prompt.contains("体感の移り変わり"))
+        // The fact lines (label + colon) are gone; the viewpoint
+        // instructions may still name the topics in prose.
+        assertTrue(!prompt.contains("服装の答え:"))
+        assertTrue(!prompt.contains("傘の答え:"))
+        assertTrue(!prompt.contains("体感の移り変わり:"))
     }
 
     @Test
@@ -75,11 +77,11 @@ class AiExplainTest {
     fun clean_stripsMarkdownDressing() {
         val raw = "```\n" +
             "・朝の空気は冷たく、昼も体感は上がりにくい一日です。\n" +
-            "・雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。\n" +
+            "・雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。無理のない予定で過ごしてください。\n" +
             "```"
         assertEquals(
             "朝の空気は冷たく、昼も体感は上がりにくい一日です。" +
-                "雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。",
+                "雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。無理のない予定で過ごしてください。",
             ExplainValidator.clean(raw, facts)
         )
     }
