@@ -897,6 +897,8 @@ class MainActivity : Activity() {
     }
     /** Invalidates a pending AI line when Home is rebuilt. */
     private var homeGen = 0
+    /** Invalidates a pending AI explanation when Detail is rebuilt. */
+    private var detailGen = 0
     /** Invalidates pending Settings AI updates when the screen is rebuilt. */
     private var settingsGen = 0
 
@@ -1861,6 +1863,19 @@ class MainActivity : Activity() {
         return row
     }
 
+    /** The small pill that names an AI-written surface's source. */
+    private fun aiBadge(): TextView = TextView(this).apply {
+        text = "端末AI"
+        textSize = 10.5f
+        setTextColor(sub)
+        setTypeface(null, Typeface.BOLD)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            setColor(withAlpha(accent, 30))
+        }
+        setPadding(dp(7), dp(2), dp(7), dp(2))
+    }
+
     /** Home's AI line holder: the sentence plus its source badge. */
     private class HitokotoRow(val root: LinearLayout, val text: TextView)
 
@@ -1877,17 +1892,6 @@ class MainActivity : Activity() {
             if (fontScale() <= 1f) lineHeight = dp(22)
             skyHaloSmall(this)
         }
-        val badge = TextView(this).apply {
-            text = "端末AI"
-            textSize = 10.5f
-            setTextColor(sub)
-            setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(999).toFloat()
-                setColor(withAlpha(accent, 30))
-            }
-            setPadding(dp(7), dp(2), dp(7), dp(2))
-        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1898,7 +1902,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
             addView(
-                badge,
+                aiBadge(),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { leftMargin = dp(8) }
@@ -1926,6 +1930,141 @@ class MainActivity : Activity() {
             if (result is OnDeviceAiBackend.CommentResult.Generated) {
                 row.text.text = result.text
                 row.root.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    /** Detail's AI explanation card holder: the card and its body text. */
+    private class ExplainCard(val root: LinearLayout, val body: TextView)
+
+    /**
+     * The 「端末AIの解説」 card (v0.1.52): the forecast blocks' own
+     * head pattern (icon + bold sub title) with the source pill at
+     * the right, and a body that opens as 生成中 — the card only
+     * joins the screen when an explanation is cached or plausibly
+     * on its way (see showDetail), and [loadAiExplanation] removes
+     * it again when the day cannot be written.
+     */
+    private fun aiExplainCard(): ExplainCard {
+        val card = glassCard(12)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iv = IconView(this, IconKind.CHART, sub)
+        iv.contentDescription = "端末AIの解説"
+        head.addView(iv, LinearLayout.LayoutParams(dp(18), dp(18)))
+        head.addView(TextView(this).apply {
+            text = "端末AIの解説"; textSize = 13f
+            setTypeface(null, Typeface.BOLD); setTextColor(sub)
+            setPadding(dp(6), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(aiBadge())
+        card.addView(head)
+        val body = TextView(this).apply {
+            text = "生成中…"
+            textSize = 15f; setTextColor(sub)
+            setPadding(0, dp(8), 0, 0)
+            lineHeight = dp(24)
+        }
+        card.addView(body)
+        return ExplainCard(card, body)
+    }
+
+    /**
+     * The explanation's facts for the Detail screen's day: Home's
+     * facts for the same day, widened with what Detail holds — the
+     * answers themselves, the rain's hours, the feel's drift, the
+     * pressure's measured drop (AiExplain.kt). Every value is
+     * measured; a piece the data cannot support stays null and the
+     * prompt simply never mentions it.
+     */
+    private fun detailFacts(
+        date: LocalDate, day: DayForecast, advice: OutingAdvice, pres: Rules.PressureAdvice
+    ): DayDetailFacts {
+        val feelTemps = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite)
+        val baseWord = comparisonBase(date, nowTokyo())
+        val base = DayFacts(
+            dayWord = dayWord(date),
+            baseWord = baseWord,
+            diffWord = advice.comparisonPhrase
+                ?: feelTemps.takeIf { it.isNotEmpty() }?.average()?.let(Rules::feelWord)
+                ?: "不明",
+            weatherWord = dayWeatherCode(day)?.let(::weatherWordForCode) ?: "不明",
+            feelMinC = feelTemps.minOrNull()?.roundToInt(),
+            feelMaxC = feelTemps.maxOrNull()?.roundToInt(),
+            rain = when {
+                advice.umbrella == null -> "不明"
+                advice.umbrella.level == Rules.UmbrellaLevel.NONE -> "なし"
+                else -> advice.umbrella.note.ifEmpty { "雨の予報" }
+            },
+            pressureWord = pres.headline,
+            uvWord = when (val uv = advice.uvMax) {
+                null -> "不明"
+                else -> when {
+                    uv < 3.0 -> "弱い"
+                    uv < 6.0 -> "ふつう"
+                    uv < 8.0 -> "強い"
+                    else -> "とても強い"
+                }
+            }
+        )
+        val diffDetail = advice.comparisonDiff?.takeIf { it.isFinite() }?.let { d ->
+            val r = Math.round(Math.abs(d)).toInt()
+            when {
+                r == 0 -> "${baseWord}の同じ時間帯と体感はほぼ同じ"
+                d > 0 -> "${baseWord}の同じ時間帯より体感が平均で約${r}℃高い"
+                else -> "${baseWord}の同じ時間帯より体感が平均で約${r}℃低い"
+            }
+        }
+        val pressureDetail = buildString {
+            append("状態は「${pres.state}」")
+            if (pres.dropMeasured) {
+                append("。6時間で最大${fmt(pres.maxDrop6h)}hPaの低下")
+                if (pres.timingNote.isNotEmpty()) append("（${pres.timingNote}）")
+                if (pres.maxRise6h >= 3.0) append("。6時間の上昇は最大${fmt(pres.maxRise6h)}hPa")
+            } else {
+                append("。6時間の変化は未測定")
+            }
+            if (pres.minPressure.isFinite()) {
+                append("。最低気圧は約${pres.minPressure.roundToInt()}hPa")
+            }
+        }
+        return DayDetailFacts(
+            base = base,
+            clothingWord = advice.clothing?.let { "${it.title}（${it.lead}）" },
+            umbrellaWord = advice.umbrella?.let { "${it.title}（${it.note}）" },
+            sunscreenWord = advice.sunscreen?.title,
+            rainTimeline = DetailTimelines.rainTimeline(day.hours),
+            feelTimeline = DetailTimelines.feelTimeline(day.hours),
+            pressureDetail = pressureDetail,
+            diffDetail = diffDetail
+        )
+    }
+
+    /**
+     * Fills the explanation card for [facts]: instantly from the
+     * backend's cache when this day was already written, otherwise
+     * asynchronously — and if the day cannot be written after all,
+     * the card leaves the screen again, so Detail settles back to
+     * exactly its pre-AI shape (the v0.1.51 fallback, one screen
+     * over). A stale result never lands on a rebuilt screen.
+     */
+    private fun loadAiExplanation(facts: DayDetailFacts, card: ExplainCard) {
+        aiBackend.cachedExplanation(facts)?.let { cached ->
+            card.body.text = cached
+            card.body.setTextColor(ink)
+            return
+        }
+        val gen = detailGen
+        aiScope.launch {
+            val result = aiBackend.generateExplanation(facts)
+            if (gen != detailGen || currentTab != 1) return@launch
+            if (result is OnDeviceAiBackend.CommentResult.Generated) {
+                card.body.text = result.text
+                card.body.setTextColor(ink)
+            } else {
+                (card.root.parent as? ViewGroup)?.removeView(card.root)
             }
         }
     }
@@ -3307,6 +3446,7 @@ class MainActivity : Activity() {
      * then this app's own reading of the day in the くわしく fold.
      */
     private fun showDetail(f: Forecast) {
+        detailGen++
         val days = dates(f)
         val outing = prefs.outingHours()
         val today = f.displayDay(days.selected, outing) ?: run { showError("外出の予報がありません", network = false); return }
@@ -3319,7 +3459,10 @@ class MainActivity : Activity() {
             else -> -1
         }
         val cur = today.hour(nowHour)
-        val advice = outingAdvice(f, days.selected, outing, feelOffset(), now = nowTokyo())
+        val advice = outingAdvice(
+            f, days.selected, outing, feelOffset(),
+            comparisonBase(days.selected, nowTokyo()), nowTokyo()
+        )
         val outingAverage = advice.decisionEntries.map { it.apparent }.filter { it.isFinite() }.average()
         val pres = Rules.pressure(today, sensitivity())
         val sortedHours = today.hours.sortedBy { it.hour }
@@ -3481,6 +3624,26 @@ class MainActivity : Activity() {
             lineHeight = dp(21)
         })
         col.addView(presCard)
+
+        // ---- 端末AIの解説 (v0.1.52): the day's facts retold as a
+        // few sentences of reasoning and advice, under the blocks
+        // that show the facts themselves. The card joins only when
+        // the on-device AI can actually write it: a cached text
+        // shows at once, a live generation shows 生成中 while it
+        // runs, and a device already settled as unusable (or with
+        // no model yet) never shows the card at all — the pre-AI
+        // detail screen is the fallback, unchanged. Home's short
+        // line is untouched; this is the detailed surface
+        // (docs/FEATURE_v0.1.52.md). ----
+        val explainFacts = detailFacts(days.selected, today, advice, pres)
+        val knownAi = aiBackend.knownStatus()
+        if (aiBackend.cachedExplanation(explainFacts) != null ||
+            (knownAi != OnDeviceStatus.UNAVAILABLE && knownAi != OnDeviceStatus.NEEDS_DOWNLOAD)
+        ) {
+            val explainCard = aiExplainCard()
+            col.addView(explainCard.root)
+            loadAiExplanation(explainFacts, explainCard)
+        }
 
         // ---- くわしく (v0.1.47): this app's own reading of the day —
         // the outing's feel, then the full numeric table — folded
