@@ -1,6 +1,7 @@
 package com.taigashinohara.tenkinokotae
 
 import android.os.Looper
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -64,15 +65,15 @@ class MainActivityPressureHeadlineTest {
     fun home_pressureFalling_bigWordAndNote() {
         val activity = launchWith { ScreenshotSupport.seedFallingCache(it) }
         val decor = activity.window.decorView
-        // The diff headline leads (the falling fixture shares the
-        // sunny temperatures: +2 degrees on yesterday, level 0).
-        assertNotNull(
-            "the diff headline should be up",
-            ScreenshotSupport.findByText(decor, "ほぼ同じ体感")
+        // A day that calls for caution leads with the pressure;
+        // the day-over-day diff drops to the line under it.
+        assertEquals(
+            "気圧 低め",
+            decor.findViewWithTag<android.widget.TextView>("home-headline").text.toString()
         )
-        assertNotNull(
-            "the pressure big word should read 低め",
-            ScreenshotSupport.findByText(decor, "気圧 低め")
+        assertEquals(
+            "昨日とほぼ同じ体感",
+            decor.findViewWithTag<android.widget.TextView>("home-subline").text.toString()
         )
         assertNotNull(
             "the 体調のひとこと should sit under the pressure headline",
@@ -84,17 +85,17 @@ class MainActivityPressureHeadlineTest {
                 it.text.toString().contains("時に低下")
             }
         )
-        assertNotNull(ScreenshotSupport.findByText(decor, "帰宅までの雨傘"))
+        assertNotNull(decor.findViewWithTag<android.view.View>("answer/umbrella"))
         capture(activity, "home_pressure.png")
     }
 
     @Test
-    fun home_pressureStable_bigWordNoNote() {
+    fun home_pressureStable_smallLineNoNote() {
         val activity = launchWith { ScreenshotSupport.seedSunnyCache(it) }
         val decor = activity.window.decorView
         assertNotNull(
             "a stable day still carries the pressure headline",
-            ScreenshotSupport.findByText(decor, "気圧 安定")
+            ScreenshotSupport.textViews(decor).firstOrNull { it.text.toString().endsWith("・気圧 安定") }
         )
         assertNull(
             "a steady day carries no 体調のひとこと note",

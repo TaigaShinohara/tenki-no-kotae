@@ -7,7 +7,7 @@ import android.widget.ScrollView
 import kotlin.math.roundToInt
 
 /**
- * ホームの本文。スクロールする前に「今日の人」の全身が見えるように、
+ * ホームの本文。スクロールせずに「今日の人」の全身と答えが見えるように、
  * 実際の表示領域を測ってから人物の大きさを決める。最小の大きさでも
  * 入らないときだけ、[steps] を前から順に適用して上の要素を詰める。
  * すべて適用しても入らない場合は最小の大きさのままスクロールで見せる。
@@ -16,8 +16,6 @@ internal class HomeScrollView(
     ctx: Context,
     private val column: LinearLayout,
     private val person: View,
-    /** 人物のかたまりの最後の要素（人物の行か、その下の日傘の説明）。 */
-    private val figureEnd: View,
     /** 余裕があるときの人物の高さ（dp）。人物を出さない日は null。 */
     private val preferredDp: Int?,
     private val padRatio: Float,
@@ -43,7 +41,7 @@ internal class HomeScrollView(
         resize((dp * 0.66f * density).toInt(), ((dp * (1f + padRatio)).roundToInt() * density).toInt())
     }
 
-    /** 人物を高さ0にしたときの、列の先頭から人物のかたまりの末尾までの高さ。 */
+    /** 人物を高さ0にしたときの列全体の高さ。 */
     private fun heightAroundPerson(width: Int): Int {
         resize(person.layoutParams.width, 0)
         column.forceLayout()
@@ -51,8 +49,12 @@ internal class HomeScrollView(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         )
-        var height = column.paddingTop
-        for (i in 0..column.indexOfChild(figureEnd)) height += column.getChildAt(i).measuredHeight
+        var height = column.paddingTop + column.paddingBottom
+        for (i in 0 until column.childCount) {
+            val child = column.getChildAt(i)
+            val margins = child.layoutParams as LinearLayout.LayoutParams
+            height += child.measuredHeight + margins.topMargin + margins.bottomMargin
+        }
         return height
     }
 

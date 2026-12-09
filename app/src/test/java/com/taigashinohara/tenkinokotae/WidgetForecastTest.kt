@@ -252,8 +252,8 @@ class WidgetForecastTest {
             MainActivity.nowMillis = { fetched }
             ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.rainCacheJson(), fetched, fetched)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            val rainLabel = requireNotNull(ScreenshotSupport.findByText(activity.window.decorView, "帰宅までの雨傘"))
-            assertNotNull(ScreenshotSupport.findByText(rainLabel.parent as android.view.View, "必要"))
+            val rainRow = activity.window.decorView.findViewWithTag<android.view.View>("answer/umbrella")
+            org.junit.Assert.assertTrue(rainRow.contentDescription.startsWith("帰宅までの傘、雨傘"))
             assertEquals(initial, generation.getInt(activity))
         } finally {
             controller.pause().stop().destroy()

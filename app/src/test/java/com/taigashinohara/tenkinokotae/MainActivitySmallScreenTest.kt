@@ -47,7 +47,7 @@ class MainActivitySmallScreenTest {
         assertTrue(ScreenshotSupport.textViews(decor).any { it.text.toString() == "頭が重くなりやすいかも" })
         val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
         assertTrue(figure.height >= (108 * activity.resources.displayMetrics.density).toInt())
-        val returnAdvice = ScreenshotSupport.textViews(decor).first { it.text.toString() == "帰宅までの雨傘" }
+        val returnAdvice = decor.findViewWithTag<android.view.View>("answer/sunscreen")
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
         scroller.scrollTo(0, scroller.getChildAt(0).height)
         val tabLoc = IntArray(2)

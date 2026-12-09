@@ -16,7 +16,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 小さい画面でも、スクロール前に「今日の人」の全身（と日傘の説明）が下タブの上に見える。 */
+/** 小さい画面でも、スクロール前に「今日の人」の全身と答え3行が下タブの上に見える。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
@@ -83,19 +83,15 @@ class MainActivityPersonFitTest {
             val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
             fun top(v: View) = IntArray(2).also(v::getLocationInWindow)[1]
             val viewportBottom = top(scroller) + scroller.height
-            val caption = ScreenshotSupport.findByText(decor, "日差し対策の日傘")
-            val bottom = caption?.let { top(it) + it.height } ?: (top(figure) + figure.height)
+            val last = decor.findViewWithTag<View>("answer/sunscreen")
+            val bottom = top(last) + last.height
             if (scroller.scrollY != 0) failures += "$name: scrolled"
             if (bottom > viewportBottom) failures += "$name: ${(bottom - viewportBottom) / density}dp hidden"
             if (top(figure) < top(scroller)) failures += "$name: head hidden"
             if (figure.height < HomeScrollView.MIN_PERSON_DP * density) failures += "$name: too small"
-            // 詰めても、前日比と気圧の大見出しは画面で一番大きい2つの文字のまま。
-            val texts = ScreenshotSupport.textViews(scroller)
-            val headlines = texts.filter {
-                it.text.toString() == "ほぼ同じ体感" || it.text.startsWith("気圧 ")
-            }
-            val smallest = headlines.minOf { it.textSize }
-            if (headlines.size != 2 || texts.any { it !in headlines && it.textSize >= smallest }) {
+            // 詰めても、大見出しは画面で一番大きい文字のまま。
+            val headline = decor.findViewWithTag<TextView>("home-headline")
+            if (ScreenshotSupport.textViews(scroller).any { it !== headline && it.textSize >= headline.textSize }) {
                 failures += "$name: headline"
             }
             controller.pause().stop().destroy()
