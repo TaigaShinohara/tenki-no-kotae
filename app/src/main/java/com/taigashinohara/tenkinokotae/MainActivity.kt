@@ -1710,102 +1710,60 @@ class MainActivity : Activity() {
         tv.setShadowLayer(dp(8).toFloat(), 0f, 0f, c)
     }
 
-    // ---------- 答えカードの文字サイズ (v0.1.44) ----------
-    //
-    // The card answer / note sizes are fitted per day by measurement
-    // (fitAnswerTextSize / fitNoteTextSize below, with the height
-    // budget): the design sizes are the maxima, the floors keep the
-    // text readable when a large device font scale (or the longest
-    // answers) force a shrink. One fitted size is shared by all
-    // three cards, so the row never mixes sizes.
-
-    /** The answer's design size (sp) and its shrink floor. */
-    private val ANSWER_SIZE_MAX_SP = 15f
-    private val ANSWER_SIZE_MIN_SP = 12f
-
-    /** The card note's design size (sp) and its shrink floor. */
-    private val NOTE_SIZE_MAX_SP = 12f
-    private val NOTE_SIZE_MIN_SP = 10.5f
-
     /** The device font scale (1.0 = the system default size). */
     private fun fontScale(): Float {
         val dm = resources.displayMetrics
         return if (dm.density > 0f) dm.scaledDensity / dm.density else 1f
     }
 
-    /**
-     * Line height (dp) for card text set at [sizeSp]: the size
-     * carried through the device font scale, times the shared
-     * leading ratio (1.33 — the v0.1.43 constants 20dp at 15sp and
-     * 16dp at 12sp are this ratio at font scale 1.0). Until
-     * v0.1.43 the line heights were fixed dp, so at a larger font
-     * scale the glyphs outgrew the lines the budget had paid for
-     * and the card's lower lines could clip against the fixed card
-     * height — the user's real-device report behind v0.1.44.
-     */
-    private fun cardLineHeightDp(sizeSp: Float): Float =
-        sizeSp * fontScale() * 1.33f
-
-    /** [cardLineHeightDp] in px, for TextView.setLineHeight. */
+    /** カードの本文の行の高さ（px）。 */
     private fun lineHeightPx(sizeSp: Float): Int =
-        (cardLineHeightDp(sizeSp) * resources.displayMetrics.density)
+        ((sizeSp * fontScale() * 1.33f) * resources.displayMetrics.density)
             .toInt().coerceAtLeast(1)
 
-    /** One of Home's three answer cards （服装 / 雨傘 / 日焼け止め, v0.1.46), with timing under the rain answer. */
-    private fun answerChip(
-        icon: IconKind, label: String, answer: String, note: String = "",
-        answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
-        noteSizeSp: Float = NOTE_SIZE_MAX_SP,
-        quiet: Boolean = false
+    /** ホームの答え1行：絵・答え・短い補足。長い補足や大きな文字では下の段へ置く。 */
+    private fun answerRow(
+        key: String, icon: IconKind, label: String, answer: String, note: String, quiet: Boolean
     ): LinearLayout {
-        val c = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = glassBg(24)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            setPadding(0, dp(6), 0, dp(6))
+            tag = "answer/$key"
+            isFocusable = true
+            contentDescription = listOf(label, answer, note).filter { it.isNotEmpty() }.joinToString("、")
         }
-        // A "not needed" answer is quiet (sub colour icon and word);
-        // only what the user must act on keeps the ink and accent.
         val iv = IconView(this, icon, if (quiet) sub else accent)
         iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        c.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
-        c.addView(TextView(this).apply {
-            text = label
-            // Break a long label at a phrase boundary, never leaving
-            // a lone character on the second line.
-            breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
+        row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
+        fun text(value: String, size: Float, color: Int) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            textLocale = java.util.Locale.JAPANESE
             if (android.os.Build.VERSION.SDK_INT >= 33) {
-                textLocale = java.util.Locale.JAPANESE
                 lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             }
-            textSize = 13f; setTextColor(sub)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, 0)
-        })
-        c.addView(TextView(this).apply {
-            text = answer
-            breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                textLocale = java.util.Locale.JAPANESE
-                lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-            }
-            textSize = answerSizeSp; setTextColor(if (quiet) sub else ink)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            lineHeight = lineHeightPx(answerSizeSp)
-            setPadding(0, dp(2), 0, 0)
-        })
-        if (note.isNotEmpty()) {
-            c.addView(TextView(this).apply {
-                text = note
-                textSize = noteSizeSp; setTextColor(sub)
-                gravity = Gravity.CENTER
-                lineHeight = lineHeightPx(noteSizeSp)
-                setPadding(0, dp(3), 0, 0)
-            })
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        return c
+        val main = text(answer, 18f, if (quiet) sub else ink).apply {
+            if (!quiet) setTypeface(null, Typeface.BOLD)
+        }
+        val words = LinearLayout(this).apply {
+            val beside = fontScale() <= 1f && answer.length + note.length <= 16
+            orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            addView(
+                main,
+                if (beside) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+            if (note.isNotEmpty()) addView(text(note, 13f, sub))
+        }
+        row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
     }
 
     private fun umbrellaIcon(level: Rules.UmbrellaLevel): IconKind = when (level) {
@@ -2088,24 +2046,14 @@ class MainActivity : Activity() {
         return ConclusionFit(fit.coerceIn(minSp, maxSp), out)
     }
 
-    /** The 前日比 headline's size band (v0.1.46): the screen's largest text. */
-    private val DIFF_SIZE_MAX_SP = 62f
-    private val DIFF_SIZE_MIN_SP = 26f
+    private val HEADLINE_SIZE_MAX_SP = 40f
+    private val HEADLINE_SIZE_MIN_SP = 26f
 
-    // Breathing room between the header row and the scope line (dp);
-    // part of the Home height budget (homeFixedHeightDp's headerExtraDp).
-    private val HEADER_GAP_DP = 8f
+    /** 余裕がある画面での「今日の人」の高さ。足りなければ HomeScrollView が縮める。 */
+    private val HOME_PERSON_DP = 400
 
-    /** The 気圧 headline's size band (v0.1.46): second to the diff. */
-    private val PRESSURE_SIZE_MAX_SP = 46f
-    private val PRESSURE_SIZE_MIN_SP = 24f
-
-    /** The headline intro's size (「昨日より」, v0.1.46). */
-    private val INTRO_SIZE_SP = 22f
-
-    /** 全身が収まらない画面で、大見出し2つに掛ける縮小率（それでも画面で最も大きい）。 */
-    private val COMPACT_HEADLINE_SCALE = 0.7f
-    private val COMPACT_INTRO_SIZE_SP = 15f
+    /** 全身が収まらない画面で、大見出しに掛ける縮小率（それでも画面で最も大きい）。 */
+    private val COMPACT_HEADLINE_SCALE = 0.75f
     private val COMPACT_MAX_FONT_SCALE = 1.5f
 
     /**
@@ -2140,288 +2088,10 @@ class MainActivity : Activity() {
         return s.substring(0, pick) + "\n" + s.substring(pick)
     }
 
-    /**
-     * The tab bar's total height (dp): tabWrap padding 10 + 16, the
-     * floating bar's own padding 5 + 5 and the 56dp tabs (onCreate).
-     * Only the estimate path of [homeColumnHeightDp] needs it; once
-     * the content area has been laid out its real height is read
-     * instead.
-     */
-    private val tabBarHeightDp = 10 + 16 + 5 + 5 + 56
-
-    /**
-     * Height (dp) of the Home column — the space the Home stack has
-     * to fit, i.e. what [PersonFigure.heightDp] calls the column.
-     * After the first layout the content area's measured height is
-     * exact; before it (the first display, straight out of onCreate)
-     * it is estimated as the screen minus the root's window-insets
-     * padding (already applied by then in practice — the fetch that
-     * leads here is asynchronous) minus the tab bar. An overestimate
-     * only ever makes the person a little tall on that first frame;
-     * the next display reads the measured height and self-corrects.
-     */
-    private fun homeColumnHeightDp(): Float {
-        val density = resources.displayMetrics.density
-        if (content.height > 0) return content.height / density
-        val screenDp = resources.displayMetrics.heightPixels / density
-        val insetsDp = (rootLayout.paddingTop + rootLayout.paddingBottom) / density
-        return screenDp - insetsDp - tabBarHeightDp
-    }
-
-    /**
-     * Summed height (dp) of Home's fixed parts for the day — every
-     * element of the stack except the person and the free space
-     * around it — from the same constants the views are built with,
-     * so [PersonFigure.heightDp] sizes the person against the real
-     * stack (v0.1.18):
-     * - column padding 20 + 12 and the city header (13sp; 21dp at
-     *   the default font scale — the value the budgets have used
-     *   since v0.1.15 — growing with the font scale past it,
-     *   v0.1.44), plus the caller's [headerExtraDp] (the forecast
-     *   header's day-selector row and the scope line);
-     * - the headline block (v0.1.46): the intro line (8dp lead-in
-     *   + its 22sp line at the header's 1.45 growth factor), the
-     *   前日比 display line (6dp lead-in plus one fitted line
-     *   height per *rendered* line of [diffFit] — a sentence
-     *   fitHeadline broke at a phrase boundary is one entry but
-     *   two rendered lines, and counting entries underpaid the
-     *   stack by a full line, the v0.1.44 lesson), the 気圧
-     *   display line (4dp lead-in, same per-line rule for
-     *   [pressureFit]), the pressure note small line when present
-     *   (6dp lead-in + the shared small-line height), the partial
-     *   clothing note when present (one 16sp line), and the gap
-     *   note when present: 8dp padding + its 26dp line;
-     * - the answer cards (v0.1.37; one row of three since
-     *   v0.1.46): one [answerCardHeightDp] + the row's 8dp top
-     *   padding;
-     * - the small lines: 10dp top padding + [smallLineCount] × their
-     *   line height + 5dp gaps between them. The line height is
-     *   22dp at the default font scale; past it, each line's font
-     *   padding grows with the scale (v0.1.44, the same correction
-     *   as the header's term above).
-     */
-    private fun homeFixedHeightDp(
-        diffFit: ConclusionFit, diffLines: Int,
-        pressureFit: ConclusionFit, pressureLines: Int,
-        hasGapNote: Boolean, hasPartialNote: Boolean, hasPressureNote: Boolean,
-        chipAnswerLines: Int, smallLineCount: Int,
-        headerExtraDp: Float = 0f, cardNoteLines: Int = 0,
-        cardAnswerSizeSp: Float = ANSWER_SIZE_MAX_SP,
-        cardNoteSizeSp: Float = NOTE_SIZE_MAX_SP
-    ): Float {
-        // headerExtraDp: the forecast header's selector row beyond
-        // the base city line, plus the scope line (the caller sums
-        // them; night mode's toggle padding joined it in v0.1.36).
-        var h = 32f + maxOf(21f, 13f * fontScale() * 1.45f) + headerExtraDp
-        // The intro line (「昨日より」): 8dp lead-in + its line.
-        h += 8f + INTRO_SIZE_SP * fontScale() * 1.45f
-        // Headline lines as rendered (the caller counts them with
-        // renderedLines — phrase breaking can add a line the raw
-        // width did not suggest, the v0.1.46 lesson; a sentence
-        // fitHeadline broke at a phrase boundary counts its two
-        // rendered lines the same way, the v0.1.44 fix).
-        h += 6f + diffLines * (diffFit.sizeSp * 1.22f).toInt()
-        h += 4f + pressureLines * (pressureFit.sizeSp * 1.22f).toInt()
-        val smallLineDp = 22f + 14f * (fontScale() - 1f).coerceAtLeast(0f)
-        // The note row: 6dp lead-in + the small-line height + the
-        // text's font padding (~0.4em of 14sp — the same correction
-        // the v0.1.44 top line carried; without it a note day's
-        // stack overflows by a few dp and the home scrolls a hair).
-        if (hasPressureNote) h += 6f + smallLineDp + 6f
-        if (hasPartialNote) h += 6f + 24f * fontScale()
-        if (hasGapNote) h += 34f
-        h += answerCardHeightDp(
-            chipAnswerLines, cardNoteLines, cardAnswerSizeSp, cardNoteSizeSp
-        ) + 8
-        h += 10 + smallLineCount * smallLineDp +
-            (smallLineCount - 1).coerceAtLeast(0) * 5
-        // The sky-direct texts (header, headlines, gap note, the
-        // small lines) carry font padding the flat terms above were
-        // calibrated with at the default font scale; past it, that
-        // padding grows with the scale while the set line heights
-        // do not. One aggregate growth term, zero at font scale 1.0
-        // (so every default-scale budget is unchanged), calibrated
-        // on the longest-text fixture at font scale 1.3, whose stack
-        // measured 23dp over (v0.1.44).
-        h += (fontScale() - 1f).coerceAtLeast(0f) * 84f
-        return h
-    }
-
-    /**
-     * The card label's text height (dp): 20dp at the default font
-     * scale (the value the budgets have carried since v0.1.43),
-     * growing with the device font scale past it — the label itself
-     * stays 13sp, so at font scale 1.3 its glyphs need the room
-     * (v0.1.44).
-     */
-    private fun labelHeightDp(): Float =
-        maxOf(20f, 13f * fontScale() * 1.45f)
-
-    /**
-     * One answer card's height (dp), the same for all three cards
-     * so the row's heights are equal (a 2x2 grid in v0.1.43, one
-     * row of three since v0.1.46): 8dp card padding
-     * + 24dp icon + 4dp label padding + the label's height
-     * ([labelHeightDp]) + 2dp answer padding + [chipAnswerLines] ×
-     * the answers' line height at the day's fitted size
-     * ([cardLineHeightDp] of [answerSizeSp]) + the note block when
-     * the day has one (3dp padding + [cardNoteLines] × the note's
-     * line height at [noteSizeSp]) + 8dp card padding. The note
-     * block is reserved in every card's height on note days — only
-     * the umbrella card fills it — so all three stay one height.
-     * The padding / icon / label-padding values are the v0.1.43
-     * trims (14/28/5 until v0.1.42): the grid's second row was paid
-     * for inside the cards first (docs/FEATURE_v0.1.43.md). The
-     * line heights were flat 20 / 16dp until v0.1.43; since
-     * v0.1.44 they follow the fitted sizes and the font scale, so
-     * the budget always pays for exactly what is rendered.
-     */
-    private fun answerCardHeightDp(
-        chipAnswerLines: Int, cardNoteLines: Int,
-        answerSizeSp: Float = ANSWER_SIZE_MAX_SP,
-        noteSizeSp: Float = NOTE_SIZE_MAX_SP
-    ): Float {
-        var h = 8f + 24 + 4 + labelHeightDp() + 2 +
-            chipAnswerLines * cardLineHeightDp(answerSizeSp) + 8
-        if (cardNoteLines > 0) h += 3 + cardNoteLines * cardLineHeightDp(noteSizeSp)
-        return h
-    }
-
-    /**
-     * The text width (px) inside one answer card: each card gets
-     * a third of the column width minus the two 8dp gaps between
-     * the three cards in the row (v0.1.46; half each in the
-     * two-chip row until then, a 2x2 grid's half in v0.1.43) and
-     * its own side padding (8+8dp since v0.1.44; 6+6 until
-     * v0.1.43).
-     */
-    private fun cardTextWidthPx(): Float {
-        val dm = resources.displayMetrics
-        return (dm.widthPixels - dp(40) - dp(16)) / 3f - dp(16)
-    }
-
-    /** Lines [text] wraps to at [paint]'s size within [widthPx]. */
-    private fun wrappedLines(paint: Paint, text: String, widthPx: Float): Int {
-        if (text.isEmpty()) return 0
-        val w = paint.measureText(text)
-        return if (w <= 0f) 1 else ceil(w / widthPx).toInt().coerceAtLeast(1)
-    }
-
-    /**
-     * Lines [text] actually renders to at [paint]'s size within
-     * [widthPx], laid out the way the answer / headline TextViews
-     * lay out (balanced breaks + phrase-aware Japanese breaking).
-     * The raw ceil in [wrappedLines] undercounts Japanese text:
-     * phrase breaking splits at phrase boundaries, so e.g. the
-     * sunscreen answer 「必須＋帽子か日傘も」 renders on three
-     * lines in a three-across card while its raw width suggests
-     * two — the v0.1.46 home overflow (the budget paid two lines,
-     * the card rendered three, and the stack scrolled a hair).
-     * Used for the card answers and the two big headlines; the
-     * card note keeps [wrappedLines] (its view breaks plainly).
-     */
-    private fun renderedLines(paint: Paint, text: String, widthPx: Float): Int {
-        if (text.isEmpty()) return 0
-        val w = widthPx.toInt()
-        if (w <= 0) return 3
-        // The views set a Japanese text locale (answerChip, the
-        // headlines): phrase segmentation only engages under it,
-        // so the measuring paint must carry it too — without it
-        // this count came back one line short on the sunscreen
-        // answer (measured in the v0.1.46 diagnostics).
-        val tp = android.text.TextPaint(paint)
-        tp.textLocale = java.util.Locale.JAPANESE
-        val builder = android.text.StaticLayout.Builder
-            .obtain(text, 0, text.length, tp, w)
-            .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED)
-        if (android.os.Build.VERSION.SDK_INT >= 35) {
-            builder.setLineBreakConfig(
-                android.graphics.text.LineBreakConfig.Builder()
-                    .setLineBreakWordStyle(
-                        android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-                    )
-                    .build()
-            )
-        }
-        return builder.build().lineCount
-    }
-
-    /** The bold face the card answers render in, at [sizeSp]. */
+    /** The bold face the headline renders in, at [sizeSp]. */
     private fun boldPaint(sizeSp: Float): Paint = Paint().apply {
         typeface = Typeface.DEFAULT_BOLD
         textSize = sizeSp * resources.displayMetrics.scaledDensity
-    }
-
-    /**
-     * The day's shared answer size (v0.1.44): the largest size in
-     * [ANSWER_SIZE_MIN_SP]..[ANSWER_SIZE_MAX_SP] (0.5sp steps) at
-     * which *every* answer wraps to at most two lines inside a
-     * card — or the floor, when even that cannot hold two lines
-     * (the tallest answer then takes its third line, the cards'
-     * maxLines, and [chipAnswerLines] budgets it). At the default
-     * font scale every Rules pattern fits two lines at the full
-     * 15sp, so nothing changes; the shrink engages only when the
-     * device font scale (or a narrower screen) stretches the text.
-     */
-    private fun fitAnswerTextSize(answers: List<String>): Float {
-        val width = cardTextWidthPx()
-        if (width <= 0f) return ANSWER_SIZE_MIN_SP
-        var size = ANSWER_SIZE_MAX_SP
-        while (size > ANSWER_SIZE_MIN_SP) {
-            val paint = boldPaint(size)
-            if (answers.all { renderedLines(paint, it, width) <= 2 }) return size
-            size -= 0.5f
-        }
-        return ANSWER_SIZE_MIN_SP
-    }
-
-    /**
-     * How many lines the tallest of the three card answers wraps to
-     * at the day's fitted [sizeSp] (1..3, the cards' maxLines),
-     * measured with the same bold face the cards render in. A
-     * non-positive width falls back to the maximum — the
-     * conservative side for the budget.
-     */
-    private fun chipAnswerLines(answers: List<String>, sizeSp: Float): Int {
-        val width = cardTextWidthPx()
-        if (width <= 0f) return 3
-        val paint = boldPaint(sizeSp)
-        return answers.maxOf { renderedLines(paint, it, width) }.coerceIn(1, 3)
-    }
-
-    /**
-     * The card note's fitted size (v0.1.44): the largest size
-     * in [NOTE_SIZE_MIN_SP]..[NOTE_SIZE_MAX_SP] at which the note
-     * wraps to at most its two lines — the note is short, so this
-     * stays at the full 12sp until a large font scale stretches it.
-     */
-    private fun fitNoteTextSize(note: String): Float {
-        if (note.isEmpty()) return NOTE_SIZE_MAX_SP
-        val width = cardTextWidthPx()
-        if (width <= 0f) return NOTE_SIZE_MIN_SP
-        var size = NOTE_SIZE_MAX_SP
-        while (size > NOTE_SIZE_MIN_SP) {
-            val paint = Paint()
-            paint.textSize = size * resources.displayMetrics.scaledDensity
-            if (wrappedLines(paint, note, width) <= 2) return size
-            size -= 0.5f
-        }
-        return NOTE_SIZE_MIN_SP
-    }
-
-    /**
-     * How many lines the card note (the umbrella timing) wraps to at its
-     * fitted [sizeSp] (0 when the day has no note), measured with
-     * the regular face against the same card text width as
-     * [chipAnswerLines], capped at the note view's maxLines (2).
-     */
-    private fun cardNoteLines(note: String, sizeSp: Float): Int {
-        if (note.isEmpty()) return 0
-        val width = cardTextWidthPx()
-        if (width <= 0f) return 2
-        val paint = Paint()
-        paint.textSize = sizeSp * resources.displayMetrics.scaledDensity
-        return wrappedLines(paint, note, width).coerceIn(1, 2)
     }
 
     /** The clothing rank's picture, for the 服装 answer card (v0.1.46). */
@@ -2572,129 +2242,128 @@ class MainActivity : Activity() {
 
         // 全身が収まらないときに順に詰める手順（HomeScrollView が使う）。
         val tighten = mutableListOf<() -> Unit>()
-        val shrinkIcons = mutableListOf<() -> Unit>()
         val shrinkHeadlines = mutableListOf<() -> Unit>()
         val dropIcons = mutableListOf<() -> Unit>()
         fun View.topPadding(value: Int) = setPadding(paddingLeft, dp(value), paddingRight, paddingBottom)
-        fun TextView.shrink(sizeSp: Float) {
-            val small = sizeSp * COMPACT_HEADLINE_SCALE
-            textSize = small
-            if (fontScale() <= 1f) lineHeight = dp((small * 1.22f).toInt())
-        }
 
-        // ---- headline block (v0.1.46): the day-over-day diff is the
-        // screen's largest text and the pressure the second largest,
-        // per the user's word (「まずは昨日より暑いか寒いか。気圧は
-        // 高いか低いか。を一番大きなテキスト表示してほしい」) and
-        // the approved mock. The clothing answer moved down into
-        // the answer cards; the scope line stays on top as the
-        // outing's frame. ----
-        val headlineGroup = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        // ---- 見出しと答え (v0.1.53): 人物が主役。その下に、今日いちばん
+        // 知らせたいことを大きく1つ、服・傘・日焼け止めを3行で置く
+        // （docs/FEATURE_v0.1.53.md）。 ----
         val scope = when {
             advice.remainingTrip -> "今から${advice.returnHourLabel}の帰宅まで"
             advice.finished -> "${hours.label}の外出"
             else -> "${dispWord}の外出　${hours.label}"
         }
-        headlineGroup.addView(TextView(this).apply {
-            text = scope
-            textSize = 16f
-            setTextColor(sub)
-            setPadding(0, dp(HEADER_GAP_DP.toInt()), 0, 0)
+        val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
+        val diffHeadline = advice.comparisonDiff?.let { Rules.diffHeadline(it, base) }
+        val feel = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite).let {
+            if (it.isEmpty()) "予報が不足しています" else Rules.feelWord(it.average())
+        }
+        val weatherPerson = advice.moodSpec(pres)
+        val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
+        val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
+        val headline = homeHeadline(
+            pres, personSpec.mood == PersonMood.WIND, umb?.level, diffHeadline, feel, dispWord, showParasol
+        )
+
+        fun centered(value: String, size: Float, color: Int) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            gravity = Gravity.CENTER
+            textLocale = java.util.Locale.JAPANESE
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+            }
+        }
+        col.addView(centered(scope, 14f, sub).apply {
+            setPadding(0, dp(8), 0, 0)
             skyHaloSmall(this)
             tighten.add { topPadding(0) }
-            dropIcons.add { textSize = 14f }
         })
-        val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
-        // The diff headline: the comparison against the base day,
-        // split into its intro (「昨日より」) and its display word
-        // (「ぐっと寒い」). When no matched hours exist, the
-        // headline falls back to the day's own feel (Rules.feelWord,
-        // the conclusionNoYesterday bands) under the day's own
-        // name — never a fabricated comparison.
-        val diffHeadline = advice.comparisonDiff?.let { Rules.diffHeadline(it, base) }
-        val introText = diffHeadline?.intro ?: "${dispWord}は"
-        val diffText = diffHeadline?.big ?: run {
-            val temps = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite)
-            if (temps.isEmpty()) "予報が不足しています" else Rules.feelWord(temps.average())
+
+        // ---- the open sky, above the person ----
+        col.addView(
+            View(this),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+        val personRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            // 夜の空では紺の人物が溶けるので、後ろに淡い明かりを置く。
+            if (isDark) background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(150).toFloat()
+                colors = intArrayOf(argb(96, 169, 200, 245), argb(0, 169, 200, 245))
+            }
         }
-        val diffFit = fitHeadline(diffText, DIFF_SIZE_MAX_SP, DIFF_SIZE_MIN_SP)
-        headlineGroup.addView(TextView(this).apply {
-            text = introText
-            textSize = INTRO_SIZE_SP
-            setTextColor(ink)
+        val person = PersonView(this, personSpec)
+        if (weatherPerson == null) personRow.visibility = View.GONE
+        // Tapping the figure opens its introduction (v0.1.50).
+        person.setOnClickListener { showPersonIntro(personSpec) }
+        person.contentDescription = buildString {
+            append("${scope}の服装：").append(clothingTitle)
+            if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
+            if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
+            when (personSpec.held) {
+                PersonHeld.OPEN -> append("、雨傘を持っている")
+                PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
+                PersonHeld.PARASOL -> append("、日傘をさしている")
+                PersonHeld.NONE -> Unit
+            }
+            if (personSpec.mood != PersonMood.NONE) append("、").append(personSpec.mood.description)
+            when (personSpec.visibleHead.takeIf { personSpec.mood != PersonMood.WIND } ?: PersonHead.NONE) {
+                PersonHead.CAP -> append("、帽子をかぶっている")
+                PersonHead.KNITCAP -> append("、ニット帽をかぶっている")
+                PersonHead.NONE -> Unit
+            }
+            if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
+        }
+        val padRatio = PersonFigure.padTopRatio(personSpec)
+        personRow.addView(
+            person,
+            LinearLayout.LayoutParams(
+                dp((HOME_PERSON_DP * 0.66f).roundToInt()), dp((HOME_PERSON_DP * (1f + padRatio)).roundToInt())
+            )
+        )
+        col.addView(
+            personRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        intro.add(personRow)
+
+        val headlineGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val headlineFit = fitHeadline(headline.big, HEADLINE_SIZE_MAX_SP, HEADLINE_SIZE_MIN_SP)
+        headlineGroup.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
+            tag = "home-headline"
             setTypeface(null, Typeface.BOLD)
             setPadding(0, dp(8), 0, 0)
-            skyHalo(this)
-            tighten.add { topPadding(0) }
-            dropIcons.add { textSize = COMPACT_INTRO_SIZE_SP }
-        })
-        headlineGroup.addView(TextView(this).apply {
-            text = diffFit.text
-            textSize = diffFit.sizeSp
-            setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(6), 0, 0)
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-            if (fontScale() <= 1f) lineHeight = dp((diffFit.sizeSp * 1.22f).toInt())
             skyHalo(this)
             tighten.add { topPadding(0) }
-            shrinkHeadlines.add { shrink(diffFit.sizeSp) }
+            shrinkHeadlines.add { textSize = headlineFit.sizeSp * COMPACT_HEADLINE_SCALE }
         })
-        val pressureFit = fitHeadline(
-            "気圧 ${pres.headline}", PRESSURE_SIZE_MAX_SP, PRESSURE_SIZE_MIN_SP
-        )
-        headlineGroup.addView(TextView(this).apply {
-            text = pressureFit.text
-            textSize = pressureFit.sizeSp
-            setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(4), 0, 0)
-            if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-            if (fontScale() <= 1f) lineHeight = dp((pressureFit.sizeSp * 1.22f).toInt())
-            skyHalo(this)
-            tighten.add { topPadding(0) }
-            shrinkHeadlines.add { shrink(pressureFit.sizeSp) }
+        headlineGroup.addView(centered(headline.sub, 15f, sub).apply {
+            tag = "home-subline"
+            setPadding(0, dp(2), 0, 0)
+            skyHaloSmall(this)
         })
-        // The 体調のひとこと stays at the top on the days the
-        // sensitivity surfaces it (the v0.1.44 request), now as a
-        // small line under the pressure headline. The v0.1.44
-        // sentence-form advice line (timing + action) leaves Home
-        // with the big display's arrival — Detail keeps the full
-        // sentence (state / timing / action).
-        val pressureNote = pres.note
-        if (pressureNote.isNotEmpty()) {
-            val noteRow = smallLine(pressureIcon(pres), "気圧", pressureNote, ink)
-            noteRow.setPadding(0, dp(6), 0, 0)
-            tighten.add { noteRow.topPadding(0) }
-            headlineGroup.addView(noteRow)
-        }
-        if (advice.clothingPartial) {
-            headlineGroup.addView(TextView(this).apply {
-                text = "服装は一部の予報からの目安"
-                textSize = 16f
-                setTextColor(sub)
-                setPadding(0, dp(6), 0, 0)
+        if (pres.note.isNotEmpty()) {
+            headlineGroup.addView(centered(pres.note, 15f, ink).apply {
+                setPadding(0, dp(2), 0, 0)
                 skyHaloSmall(this)
-                tighten.add { topPadding(0) }
             })
         }
         gapNoteText?.let { note ->
-            // Part of the headline block (v0.1.5: at body size the
-            // accent on the base broke the body gate; as 20sp bold it
-            // is large text). It takes the same halo as the headlines;
-            // in the concept-A palette the accent is ink itself in
-            // light mode and the pale sky blue in dark, both clear of
-            // the 3:1 gate on the halo (docs/FEATURE_v0.1.37.md).
-            headlineGroup.addView(TextView(this).apply {
-                text = note; textSize = 20f; setTextColor(accent)
+            headlineGroup.addView(centered(note, 16f, accent).apply {
                 setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(8), 0, 0)
-                if (fontScale() <= 1f) lineHeight = dp(26)
+                setPadding(0, dp(4), 0, 0)
                 skyHalo(this)
-                tighten.add { topPadding(2) }
+                tighten.add { topPadding(0) }
             })
         }
         // ---- 今日のひとこと (v0.1.51): the day's one AI line, at
@@ -2710,7 +2379,7 @@ class MainActivity : Activity() {
         val facts = DayFacts(
             dayWord = dispWord,
             baseWord = base,
-            diffWord = diffText,
+            diffWord = diffHeadline?.big ?: feel,
             weatherWord = dayWeatherCode(disp)?.let(::weatherWordForCode) ?: "不明",
             feelMinC = feelTemps.minOrNull()?.roundToInt(),
             feelMaxC = feelTemps.maxOrNull()?.roundToInt(),
@@ -2736,176 +2405,69 @@ class MainActivity : Activity() {
         col.addView(headlineGroup)
         intro.add(headlineGroup)
 
-        val umbChip = when (umb?.level) {
-            Rules.UmbrellaLevel.NEED -> "必要"
-            Rules.UmbrellaLevel.FOLDING -> "折りたたみを"
-            Rules.UmbrellaLevel.NONE -> "不要"
-            null -> "予報が不足"
-        }
         val rainTiming = umb?.takeIf { it.level != Rules.UmbrellaLevel.NONE }?.note.orEmpty()
         val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
             .replace(" ＋ ", "＋")
-        val smallLineCount = (if (backupMode) 1 else 0) + (if (staleCache) 1 else 0) +
-            (if (nightNoTomorrow) 1 else 0) + (if (advice.coverageNote != null) 1 else 0) +
-            (if (advice.returnContrast != null) 1 else 0)
-        // The person's full variation (v0.1.19): the layered spec
-        // also reads the day's snow codes (the knit cap). Its top pad (a parasol day needs headroom) is part
-        // of the height budget, so the spec comes before the sizing.
-        // Night mode dresses the person for the displayed day —
-        // tomorrow (v0.1.36).
-        val weatherPerson = advice.moodSpec(pres)
-        val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
-        val clothingAnswer = clothingTitle ?: "予報が不足"
-        val cardAnswers = listOf(clothingAnswer, umbChip, sunChip)
-        val answerSize = fitAnswerTextSize(cardAnswers)
-        val cardAnswerLines = chipAnswerLines(cardAnswers, answerSize)
-        val noteSize = fitNoteTextSize(rainTiming)
-        val noteLines = cardNoteLines(rainTiming, noteSize)
-        val cardH = answerCardHeightDp(cardAnswerLines, noteLines, answerSize, noteSize)
-        val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
-        val headlineWidthPx = (resources.displayMetrics.widthPixels - dp(40)).toFloat()
-        val diffLines = renderedLines(boldPaint(diffFit.sizeSp), diffFit.text, headlineWidthPx)
-        val pressureLines = renderedLines(
-            boldPaint(pressureFit.sizeSp), pressureFit.text, headlineWidthPx
-        )
-        val personH = PersonFigure.heightDp(
-            homeColumnHeightDp(),
-            homeFixedHeightDp(
-                diffFit, diffLines, pressureFit, pressureLines,
-                hasGapNote = gapNoteText != null,
-                hasPartialNote = advice.clothingPartial,
-                hasPressureNote = pressureNote.isNotEmpty(),
-                chipAnswerLines = cardAnswerLines,
-                smallLineCount = smallLineCount,
-                headerExtraDp = 30f + HEADER_GAP_DP + 24f * fontScale(),
-                cardNoteLines = noteLines,
-                cardAnswerSizeSp = answerSize,
-                cardNoteSizeSp = noteSize
-            ) + (if (showParasol) 20f * fontScale() else 0f),
-            PersonFigure.padTopRatio(personSpec)
-        ).coerceAtLeast(108)
+        val noSunscreen = advice.uvMax?.let { it < 3.0 } == true
+        val umbrellaLabel = if (advice.remainingTrip) "帰宅までの傘" else "傘"
+        val umbrellaAnswer = when {
+            umb?.level == Rules.UmbrellaLevel.NEED -> "雨傘"
+            umb?.level == Rules.UmbrellaLevel.FOLDING -> "折りたたみ傘"
+            showParasol -> "日傘"
+            umb == null -> "雨傘は予報が不足"
+            else -> "雨傘は不要"
+        }
+        val umbrellaNote = when {
+            showParasol && umb == null -> "雨の予報は不足"
+            showParasol -> "雨傘は不要"
+            else -> rainTiming
+        }
         val answers = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
+            orientation = LinearLayout.VERTICAL
+            background = glassBg(24)
+            setPadding(dp(16), dp(4), dp(16), dp(4))
         }
-        fun addAnswer(card: View) {
-            card.minimumHeight = dp(cardH.roundToInt())
-            val params = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            if (answers.childCount > 0) params.leftMargin = dp(8)
-            answers.addView(card, params)
-            val box = card as LinearLayout
-            val label = box.getChildAt(1)
+        fun addAnswer(row: LinearLayout) {
+            answers.addView(row)
             tighten.add {
-                box.minimumHeight = 0
-                box.setPadding(box.paddingLeft, dp(4), box.paddingRight, dp(4))
-                label.topPadding(1)
+                row.minimumHeight = 0
+                row.setPadding(0, dp(2), 0, dp(2))
             }
-            shrinkIcons.add {
-                val icon = box.getChildAt(0)
-                icon.layoutParams = icon.layoutParams.apply { width = dp(18); height = dp(18) }
-            }
-            // 最後の手段。答えは文字で読めるので、飾りのアイコンを外す。
-            dropIcons.add {
-                box.getChildAt(0).visibility = View.GONE
-                box.setPadding(box.paddingLeft, 0, box.paddingRight, dp(2))
-            }
+            dropIcons.add { row.getChildAt(0).visibility = View.GONE }
         }
-        addAnswer(answerChip(
-            clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART,
-            "服装",
-            clothingAnswer, answerSizeSp = answerSize
+        addAnswer(answerRow(
+            "clothing", clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART, "服装",
+            clothingTitle ?: "服装は予報が不足",
+            if (advice.clothingPartial) "服装は一部の予報からの目安" else "", quiet = false
         ))
-        addAnswer(answerChip(
-            umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
-            if (advice.remainingTrip) "帰宅までの雨傘" else "雨傘",
-            umbChip, rainTiming, answerSize, noteSize,
-            quiet = umb?.level == Rules.UmbrellaLevel.NONE
+        addAnswer(answerRow(
+            "umbrella",
+            if (showParasol) IconKind.UMBRELLA_OPEN else umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
+            umbrellaLabel, umbrellaAnswer, umbrellaNote,
+            quiet = !showParasol && umb?.level == Rules.UmbrellaLevel.NONE
         ))
-        addAnswer(answerChip(
-            advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART,
-            "日焼け止め", sunChip, answerSizeSp = answerSize,
-            quiet = advice.uvMax?.let { it < 3.0 } == true
+        addAnswer(answerRow(
+            "sunscreen", advice.uvMax?.let(::sunscreenIcon) ?: IconKind.CHART, "日焼け止め",
+            when {
+                noSunscreen -> "日焼け止めは不要"
+                sun == null -> "UVは未取得"
+                else -> "日焼け止め"
+            },
+            if (noSunscreen || sun == null) "" else sunChip, quiet = noSunscreen
         ))
-        col.addView(answers)
-        tighten.add { answers.topPadding(2) }
-        dropIcons.add { answers.topPadding(0) }
+        col.addView(answers, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
         intro.add(answers)
-        advice.returnContrast?.let { col.addView(smallLine(IconKind.MOON, "帰宅時", it, ink)) }
-
-        // ---- the open sky, above the person ----
-        col.addView(
-            View(this),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
-        val personRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
+        advice.returnContrast?.let {
+            val line = smallLine(IconKind.MOON, "帰宅時", it, ink)
+            line.setPadding(0, dp(8), 0, 0)
+            col.addView(line)
         }
-        val person = PersonView(this, personSpec)
-        if (weatherPerson == null) personRow.visibility = View.GONE
-        // Tapping the figure opens its introduction (v0.1.50, the
-        // user's request). The whole figure is the tap target; the
-        // intro shows this same day's spec.
-        person.setOnClickListener { showPersonIntro(personSpec) }
-        person.contentDescription = buildString {
-            append("${scope}の服装：").append(clothingTitle)
-            if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
-            if (personSpec.scarf.art != 0) append("、").append(personSpec.scarf.label).append("のマフラー")
-            when (personSpec.held) {
-                PersonHeld.OPEN -> append("、雨傘を持っている")
-                PersonHeld.FOLDED -> append("、折りたたみ傘を持っている")
-                PersonHeld.PARASOL -> append("、日傘をさしている")
-                PersonHeld.NONE -> Unit
-            }
-            if (personSpec.mood != PersonMood.NONE) append("、").append(personSpec.mood.description)
-            when (personSpec.visibleHead.takeIf { personSpec.mood != PersonMood.WIND } ?: PersonHead.NONE) {
-                PersonHead.CAP -> append("、帽子をかぶっている")
-                PersonHead.KNITCAP -> append("、ニット帽をかぶっている")
-                PersonHead.NONE -> Unit
-            }
-            if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
-        }
-        // The view is wider than the v0.1.16 half-height and taller
-        // by the composition's top pad: the layered props (a parasol
-        // canopy, an open umbrella) overflow the person's own rect,
-        // and the composer centers the figure inside whatever it is
-        // given — the visible size is still personH (v0.1.19).
-        val personBlockH = (personH * (1f + PersonFigure.padTopRatio(personSpec))).roundToInt()
-        personRow.addView(
-            person,
-            LinearLayout.LayoutParams(dp((personH * 0.66f).roundToInt()), dp(personBlockH))
-        )
-        col.addView(
-            personRow,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        intro.add(personRow)
-        var figureEnd: View = personRow
-        if (showParasol) {
-            col.addView(TextView(this).apply {
-                text = "日差し対策の日傘"
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(sub)
-                skyHaloSmall(this)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }.also { figureEnd = it })
-        }
-
-        // ---- the open sky, below the person ----
-        col.addView(
-            View(this),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
 
         // ---- small lines: notes, evening, tomorrow ----
         val lines = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // v0.1.15: top padding 16 -> 10, line gaps 6 -> 5 — part
-            // of the room that lets 今日の人 grow (docs/FIX_v0.1.15.md).
-            setPadding(0, dp(10), 0, 0)
         }
         var lineCount = 0
         fun addLine(v: View) {
@@ -2955,17 +2517,18 @@ class MainActivity : Activity() {
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
+        if (lineCount > 0) lines.setPadding(0, dp(10), 0, 0)
         col.addView(lines)
         intro.add(lines)
 
         val homeScroll = HomeScrollView(
-            this, col, person, figureEnd,
-            if (weatherPerson == null) null else personH,
-            PersonFigure.padTopRatio(personSpec),
+            this, col, person,
+            if (weatherPerson == null) null else HOME_PERSON_DP,
+            padRatio,
             // 特大の文字（1.5倍以上）は詰めても入りきらないので、
             // 利用者が選んだ大きさのままスクロールで見せる。
             if (fontScale() < COMPACT_MAX_FONT_SCALE) {
-                listOf(tighten, shrinkIcons, shrinkHeadlines, dropIcons)
+                listOf(tighten, shrinkHeadlines, dropIcons)
             } else {
                 emptyList()
             }
@@ -4157,7 +3720,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.52（プロトタイプ）"
+            text = "天気のこたえ v0.1.53（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)

@@ -18,7 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The three answer cards and the two big headlines （前日比／気圧, v0.1.46) must fit at each font scale. */
+/** The headline and the three answer rows must fit at each font scale (v0.1.53). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
@@ -55,12 +55,9 @@ class MainActivityCardFitTest {
         return activity
     }
 
-    /** The answer cards, found through their labels. */
-    private fun cards(decor: View): List<ViewGroup> =
-        listOf("服装", "帰宅までの雨傘", "日焼け止め").map { label ->
-            val labelView = ScreenshotSupport.findByText(decor, label)
-            assertNotNull("card label $label not found", labelView)
-            labelView!!.parent as ViewGroup
+    private fun rows(decor: View): List<ViewGroup> =
+        listOf("clothing", "umbrella", "sunscreen").map {
+            requireNotNull(decor.findViewWithTag<ViewGroup>("answer/$it")) { "row $it not found" }
         }
 
     /** Every text line of [tv] lies within the view, untruncated. */
@@ -79,31 +76,15 @@ class MainActivityCardFitTest {
         }
     }
 
-    private fun assertCardsFit(decor: View) {
-        val cards = cards(decor)
-        val heights = cards.map { it.height }
-        assertTrue(
-            "all cards must share one height, got $heights",
-            heights.distinct().size == 1
-        )
-        for ((i, card) in cards.withIndex()) {
-            for (j in 0 until card.childCount) {
-                val child = card.getChildAt(j)
-                assertTrue(
-                    "card $i child $j bottom (${child.bottom}) must stay inside " +
-                        "the card (height ${card.height})",
-                    child.bottom <= card.height + 1
-                )
-                if (child is TextView) {
-                    assertTextFits(child, "card $i text '${child.text}'")
-                }
-            }
+    private fun assertRowsFit(decor: View) {
+        for (row in rows(decor)) {
+            ScreenshotSupport.textViews(row).forEach { assertTextFits(it, "${row.tag} '${it.text}'") }
         }
     }
 
     private fun assertStackFits(activity: MainActivity) {
         val decor = activity.window.decorView
-        val returnAdvice = requireNotNull(ScreenshotSupport.findByText(decor, "帰宅までの雨傘"))
+        val returnAdvice = rows(decor).last()
         val home = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("home tab not found", home)
         val scroller = ScreenshotSupport.allViews(decor).filterIsInstance<android.widget.ScrollView>().single()
@@ -133,15 +114,10 @@ class MainActivityCardFitTest {
             "the strongest sunscreen answer should be up",
             ScreenshotSupport.findByText(decor, "必須＋帽子か日傘も")
         )
-        // v0.1.46: the two big headlines lead the screen and must
-        // fit the column width untruncated at every font scale; the
-        // pressure note sits under the pressure headline.
-        val diffBig = ScreenshotSupport.findByText(decor, "ほぼ同じ体感")
-        assertNotNull("the diff headline should be up", diffBig)
-        assertTextFits(diffBig!!, "diff headline")
-        val pressureBig = ScreenshotSupport.findByText(decor, "気圧 低め")
-        assertNotNull("the pressure headline should be up", pressureBig)
-        assertTextFits(pressureBig!!, "pressure headline")
+        val headline = decor.findViewWithTag<TextView>("home-headline")
+        assertEquals("気圧 低め", headline.text.toString())
+        assertTextFits(headline, "headline")
+        assertTextFits(decor.findViewWithTag(("home-subline")), "sub line")
         val note = ScreenshotSupport.findByText(decor, "頭痛・だるさが出やすいかも")
         assertNotNull("the pressure note should be up", note)
         assertTextFits(note!!, "pressure note")
@@ -153,7 +129,7 @@ class MainActivityCardFitTest {
         val activity = launch()
         val decor = activity.window.decorView
         assertLongestDayShown(decor)
-        assertCardsFit(decor)
+        assertRowsFit(decor)
         assertStackFits(activity)
         ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().forEach {
             it.clockMillis = ScreenshotSupport::fixedNowMillis
@@ -173,7 +149,7 @@ class MainActivityCardFitTest {
             1.3f, activity.resources.configuration.fontScale, 0.01f
         )
         assertLongestDayShown(decor)
-        assertCardsFit(decor)
+        assertRowsFit(decor)
         assertStackFits(activity)
         ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().forEach {
             it.clockMillis = ScreenshotSupport::fixedNowMillis
@@ -189,7 +165,7 @@ class MainActivityCardFitTest {
         val activity = launch()
         val decor = activity.window.decorView
         assertLongestDayShown(decor)
-        assertCardsFit(decor)
+        assertRowsFit(decor)
         assertStackFits(activity)
         for (name in listOf("ホーム", "数値で見る", "設定")) {
             val label = ScreenshotSupport.findByText(decor, name)!!

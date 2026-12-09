@@ -97,12 +97,12 @@ class MainActivityForecastDatesTest {
         try {
             val activity = controller.get()
             ScreenshotSupport.awaitSettled(activity)
-            fun rainCard() = requireNotNull(ScreenshotSupport.findByText(activity.window.decorView, "帰宅までの雨傘")).parent as android.view.ViewGroup
-            assertNotNull(ScreenshotSupport.findByText(rainCard(), "必要"))
+            fun rainRow() = activity.window.decorView.findViewWithTag<android.view.View>("answer/umbrella").contentDescription.toString()
+            org.junit.Assert.assertTrue(rainRow().startsWith("帰宅までの傘、雨傘、"))
             clock += 1_000
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
             assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "今から22時の帰宅まで"))
-            assertNotNull(ScreenshotSupport.findByText(rainCard(), "不要"))
+            org.junit.Assert.assertTrue(rainRow().contains("雨傘は不要"))
         } finally {
             controller.pause().stop().destroy()
             ScreenshotSupport.repinClock()

@@ -209,61 +209,6 @@ object PersonFigure {
 
     // ---- Home size of the person (v0.1.18) ----
 
-    /** Share of the column's leftover height the person takes.
-     * 0.60 until v0.1.49; the user asked for a clearly bigger
-     * figure (v0.1.50), so the person now takes 0.85 of the
-     * leftover and the two sky spacers share what remains. The
-     * fit cap below still wins whenever the leftover is tight,
-     * so small screens keep the whole figure in view. */
-    const val HEIGHT_SHARE = 0.85f
-
-    /** The person's height band (dp): the share result is clamped
-     * into it, so short columns still get a present figure and tall
-     * ones do not grow the person without bound. */
-    const val HEIGHT_MIN_DP = 150
-    const val HEIGHT_MAX_DP = 290
-
-    /** Free space (dp) the fit cap always leaves in the column, so
-     * the fixed parts' small measurement slack (font padding and
-     * the like) is absorbed by the spacers, never by clipping the
-     * last small line. */
-    const val HEIGHT_RESERVE_DP = 12f
-
-    /**
-     * Height (dp) of 「今日の人」 on Home, sized from the room the
-     * day's fixed parts leave in the column (v0.1.18; before, three
-     * fixed steps 148/128/112 by screen height). [columnDp] is the
-     * height the Home stack must fit; [fixedDp] is the summed height
-     * of everything else that day — both in dp, computed by the
-     * caller from the same constants the views are built with.
-     *
-     * The person takes [HEIGHT_SHARE] of what is left, clamped to
-     * [HEIGHT_MIN_DP]..[HEIGHT_MAX_DP]; whatever remains after the
-     * person is split evenly above and below it by the two weighted
-     * spacers, so the figure floats at the center of the gap between
-     * the conclusion and the chips instead of hugging the top. When
-     * the leftover is too small for the minimum, the fit cap wins
-     * over the minimum: the person shrinks to the leftover minus
-     * [HEIGHT_RESERVE_DP], and the stack still fits. Only when
-     * nothing is left at all is the minimum returned as-is; the
-     * stack is over budget then no matter what the person does.
-     *
-     * The v0.1.19 overload also reserves the composition's top pad
-     * ([padTopRatio]): the *block* (person + pad) is what the share
-     * and the cap budget, so a parasol day shrinks the person a
-     * little instead of pushing the stack over the column.
-     */
-    fun heightDp(columnDp: Float, fixedDp: Float): Int = heightDp(columnDp, fixedDp, 0f)
-
-    fun heightDp(columnDp: Float, fixedDp: Float, padRatio: Float): Int {
-        val remaining = columnDp - fixedDp
-        if (remaining <= 0f) return HEIGHT_MIN_DP
-        val block = 1f + padRatio
-        val byShare = (remaining * HEIGHT_SHARE / block).roundToInt()
-        val clamped = byShare.coerceIn(HEIGHT_MIN_DP, HEIGHT_MAX_DP)
-        val cap = ((remaining - HEIGHT_RESERVE_DP) / block).roundToInt()
-        return minOf(clamped, cap).coerceAtLeast(0)
-    }
 }
 
 /**

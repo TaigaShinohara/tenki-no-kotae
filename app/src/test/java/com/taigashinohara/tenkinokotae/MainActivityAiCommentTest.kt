@@ -88,7 +88,7 @@ class MainActivityAiCommentTest {
         val badge = awaitText(activity, "端末AI")
         assertNotNull("the source badge should appear with it", badge)
         // The core answers are untouched by the AI's presence.
-        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "気圧 安定"))
+        assertNotNull(activity.window.decorView.findViewWithTag<android.view.View>("home-subline"))
 
         ScreenshotSupport.repinClock()
         val decor = activity.window.decorView
@@ -126,7 +126,7 @@ class MainActivityAiCommentTest {
         )
         assertNotNull(
             "the pre-AI home is intact",
-            ScreenshotSupport.findByText(decor, "気圧 安定")
+            decor.findViewWithTag<android.view.View>("home-subline")
         )
     }
 

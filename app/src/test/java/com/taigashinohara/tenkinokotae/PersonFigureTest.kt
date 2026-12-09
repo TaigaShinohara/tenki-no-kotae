@@ -96,90 +96,6 @@ class PersonFigureTest {
 
     // ---- v0.1.18: the person's height is sized from the leftover ----
 
-    @Test fun height_standardColumnTypicalDay() {
-        // The standard column (700dp) and a typical day's fixed
-        // parts as homeFixedHeightDp sums them (340dp = column
-        // padding + city 53, the screenshot's two-line conclusion
-        // 98, a gap note 34, chips at a two-line answer 96, two
-        // small lines 59) leave 360dp; since v0.1.50 the person
-        // takes 85% of it (306dp), which overshoots the band, so
-        // the maximum answers — up from 216dp at the old 60% share.
-        assertEquals(290, PersonFigure.heightDp(700f, 340f))
-    }
-
-    @Test fun height_minimumColumnTypicalDay() {
-        // The minimum column (620dp), same typical day: 280dp left,
-        // 85% is 238 — the smaller screen still gets a present
-        // figure, up from 168dp at the old share.
-        assertEquals(238, PersonFigure.heightDp(620f, 340f))
-    }
-
-    @Test fun height_lightDayHitsTheMaximum() {
-        // The v0.1.17 screenshot's own day (no gap note: fixed
-        // 306dp) in the standard column leaves 394dp; 85% of it
-        // overshoots the band, so the maximum answers.
-        assertEquals(
-            PersonFigure.HEIGHT_MAX_DP,
-            PersonFigure.heightDp(700f, 306f)
-        )
-        // The same light day in the minimum column: 267dp.
-        assertEquals(267, PersonFigure.heightDp(620f, 306f))
-    }
-
-    @Test fun height_fitCapBeatsMinimumOnTheFullestDay() {
-        // Every fixed part at its maximum at once (465dp) in the
-        // minimum column leaves 155dp: the share (93) and even the
-        // minimum (150) would crowd out the reserve, so the cap
-        // sizes the person to what is left minus the reserve — and
-        // the stack still fits the column.
-        val h = PersonFigure.heightDp(620f, 465f)
-        assertEquals(143, h)
-        assertTrue(465 + h <= 620)
-    }
-
-    @Test fun height_clampedAtMaximumOnTallColumns() {
-        // A tall column with a light day leaves far more than the
-        // person may take: the maximum keeps the figure from
-        // growing without bound.
-        assertEquals(
-            PersonFigure.HEIGHT_MAX_DP,
-            PersonFigure.heightDp(1000f, 300f)
-        )
-    }
-
-    @Test fun height_neverOverflowsTheColumn() {
-        // For any plausible column / fixed pair with something left,
-        // fixed + person stays inside the column, with the reserve
-        // to spare whenever the leftover allows it.
-        for (column in listOf(500f, 620f, 700f, 800f, 1000f)) {
-            for (fixed in listOf(280f, 353f, 420f, 465f)) {
-                val h = PersonFigure.heightDp(column, fixed)
-                assertTrue("h=$h column=$column fixed=$fixed", h >= 0)
-                assertTrue(
-                    "fixed + h <= column (column=$column fixed=$fixed h=$h)",
-                    fixed + h <= column
-                )
-            }
-        }
-    }
-
-    @Test fun height_growsWithTheLeftover() {
-        // The share rule, monotonically: more room (a taller column
-        // or a lighter day) never makes the person smaller.
-        assertTrue(PersonFigure.heightDp(700f, 340f) > PersonFigure.heightDp(620f, 340f))
-        assertTrue(PersonFigure.heightDp(700f, 300f) > PersonFigure.heightDp(700f, 400f))
-    }
-
-    @Test fun height_degenerateColumnKeepsTheMinimum() {
-        // Fixed parts alone exceeding the column is a degenerate
-        // window; the stack is over budget no matter what, and the
-        // defined answer is the minimum.
-        assertEquals(
-            PersonFigure.HEIGHT_MIN_DP,
-            PersonFigure.heightDp(400f, 465f)
-        )
-    }
-
     // ---- v0.1.19: the layered outfit ----
 
     private fun spec19(
@@ -275,29 +191,6 @@ class PersonFigureTest {
         assertEquals(PersonNeck.NONE, spec19(4).neck)
         assertTrue(spec19(6).mittens)
         assertFalse(spec19(5).mittens)
-    }
-
-    @Test fun height_withPadBudgetsTheWholeBlock() {
-        // padRatio 0 must reproduce the v0.1.18 numbers exactly.
-        for ((c, f) in listOf(700f to 340f, 620f to 340f, 620f to 465f, 1000f to 300f)) {
-            assertEquals(PersonFigure.heightDp(c, f), PersonFigure.heightDp(c, f, 0f))
-        }
-        // A parasol day: the person shrinks so person + pad still
-        // fits the same share of the leftover.
-        val h = PersonFigure.heightDp(700f, 340f, 0.34f)
-        assertEquals(228, h)
-        assertTrue(340f + h * 1.34f <= 700f)
-        // And never overflows the column, pad included.
-        for (column in listOf(500f, 620f, 700f, 800f)) {
-            for (fixed in listOf(280f, 420f, 465f)) {
-                val hh = PersonFigure.heightDp(column, fixed, 0.34f)
-                assertTrue("h=$hh column=$column fixed=$fixed", hh >= 0)
-                assertTrue(
-                    "fixed + block <= column (column=$column fixed=$fixed h=$hh)",
-                    fixed + hh * 1.34f <= column + 0.5f
-                )
-            }
-        }
     }
 
     // ---- v0.1.20: outfit-linked elements derive from the outfit ----

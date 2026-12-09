@@ -102,7 +102,8 @@ class MainActivityScreenshotTest {
             "home should host the PersonView figure",
             ScreenshotSupport.hasInstance(decor, PersonView::class.java)
         )
-        assertNotNull(ScreenshotSupport.findByText(decor, "日差し対策の日傘"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "日傘を持って"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "日傘"))
         capture(activity, "home.png")
     }
 
@@ -126,7 +127,7 @@ class MainActivityScreenshotTest {
             ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")
         )
         assertTrue(ScreenshotSupport.textViews(decor).any { it.text.startsWith("明日の外出") })
-        assertTrue(ScreenshotSupport.textViews(decor).any { it.text == "雨傘" })
+        assertNotNull(decor.findViewWithTag<android.view.View>("answer/umbrella"))
         org.junit.Assert.assertFalse(ScreenshotSupport.textViews(decor).any { it.text.startsWith("今夜") })
         captureWith(activity, "home_night.png", night = true)
         // The toggle pins today for this display session: the label
