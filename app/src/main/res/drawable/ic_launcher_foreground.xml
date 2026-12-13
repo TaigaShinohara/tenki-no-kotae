@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Warm morning sun peeking behind the umbrella -->
+    <path
+        android:fillColor="#FFFFD76A"
+        android:pathData="M71,27.5a8.5,8.5 0 1,0 0,17a8.5,8.5 0 1,0 0,-17z" />
+
+    <!-- Soft white cloud floating at lower-left -->
+    <path
+        android:fillColor="#EBF7FAFF"
+        android:pathData="M31.5,73.5 L49.5,73.5 C53.1,73.5 56,70.8 56,67.4 C56,64.3 53.6,61.7 50.5,61.4 C49.4,57.7 46.0,55.0 42.0,55.0 C37.2,55.0 33.4,58.6 33.0,63.2 C29.8,63.5 27.3,66.1 27.3,69.2 C27.3,71.6 29.2,73.5 31.5,73.5 Z" />
+
+    <!-- Umbrella tip and curved handle (app signature ink navy #1E2C5F) -->
+    <path
+        android:pathData="M54,34 L54,37.5"
+        android:strokeColor="#FF1E2C5F"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:pathData="M54,56.5 L54,73.5 C54,77.2 51.2,79.5 48.0,79.5 C45.2,79.5 43.2,77.6 43.2,75.0"
+        android:strokeColor="#FF1E2C5F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Umbrella canopy: rounded dome with gentle scalloped hem -->
+    <path
+        android:fillColor="#FF1E2C5F"
+        android:pathData="M54,37 C40.5,37 30.5,45.8 30.5,57.5 C34.3,55.4 38.6,55.4 42.3,57.5 C46.1,55.4 50.2,55.4 54,57.5 C57.8,55.4 61.9,55.4 65.7,57.5 C69.4,55.4 73.7,55.4 77.5,57.5 C77.5,45.8 67.5,37 54,37 Z" />
+
+    <!-- Subtle rib lines for quiet craft detail -->
+    <path
+        android:pathData="M54,37.8 C47.5,42.0 43.8,48.5 42.3,56.6"
+        android:strokeColor="#FF48629B"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:pathData="M54,37.8 C60.5,42.0 64.2,48.5 65.7,56.6"
+        android:strokeColor="#FF48629B"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+</vector>

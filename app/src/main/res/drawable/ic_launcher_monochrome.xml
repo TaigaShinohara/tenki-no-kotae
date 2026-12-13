@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome themed icon (Android 13+): sun + umbrella -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,27.5a8.0,8.0 0 1,0 0,16a8.0,8.0 0 1,0 0,-16z" />
+
+    <path
+        android:pathData="M54,34 L54,37.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <path
+        android:pathData="M54,56.5 L54,73.5 C54,77.2 51.2,79.5 48.0,79.5 C45.2,79.5 43.2,77.6 43.2,75.0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,37 C40.5,37 30.5,45.8 30.5,57.5 C34.3,55.4 38.6,55.4 42.3,57.5 C46.1,55.4 50.2,55.4 54,57.5 C57.8,55.4 61.9,55.4 65.7,57.5 C69.4,55.4 73.7,55.4 77.5,57.5 C77.5,45.8 67.5,37 54,37 Z" />
+</vector>
