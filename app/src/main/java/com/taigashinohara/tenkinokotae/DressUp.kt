@@ -15,20 +15,20 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** 服の形は天気が決める。選べるのは色と柄（[DressFabric]）だけ。 */
-enum class DressTop(val label: String, val color: Int = 0, val detail: Int = 0) {
+enum class DressTop(val label: String, val color: Int = 0, val detail: Int = 0, val displayLabel: String = label) {
     AUTO("標準"),
-    STRIPE("生成りのボーダー", 0xfff4e4c9.toInt(), 0xff576484.toInt()),
-    SAGE("セージグリーン", 0xff9aab8d.toInt()),
-    CABLE("レンガ色のケーブル柄", 0xffb65f3e.toInt(), 0xff814630.toInt()),
+    STRIPE("生成りのボーダー", 0xfff4e4c9.toInt(), 0xff576484.toInt(), "生成りの\nボーダー"),
+    SAGE("セージグリーン", 0xff9aab8d.toInt(), displayLabel = "セージ\nグリーン"),
+    CABLE("レンガ色のケーブル柄", 0xffb65f3e.toInt(), 0xff814630.toInt(), "レンガ色の\nケーブル柄"),
     QUILT("紺のキルト柄", 0xff3b4c78.toInt(), 0xff8799b7.toInt())
 }
 
-enum class DressScarf(val label: String, val art: Int = 0) {
-    AUTO("天気に合わせる"), NONE("なし"),
-    MILK("ミルクの太リブ", R.drawable.scarf_milk),
-    BERRY("木いちごチェック", R.drawable.scarf_berry),
+enum class DressScarf(val label: String, val art: Int = 0, val displayLabel: String = label) {
+    AUTO("天気に合わせる", displayLabel = "天気に\n合わせる"), NONE("なし"),
+    MILK("ミルクの太リブ", R.drawable.scarf_milk, "ミルクの\n太リブ"),
+    BERRY("木いちごチェック", R.drawable.scarf_berry, "木いちご\nチェック"),
     SKY("空色ツートン", R.drawable.scarf_sky),
-    MUSTARD("からしの玉編み", R.drawable.scarf_mustard)
+    MUSTARD("からしの玉編み", R.drawable.scarf_mustard, "からしの\n玉編み")
 }
 
 /** Hairstyles follow the weather (PersonMood); the user does not pick them. Position of each bare head in the original portrait, relative to the nose. */
@@ -104,7 +104,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
         TenkiWidgetProvider.requestUpdate(context)
     }
     fun picker(
-        title: String, group: String, names: List<String>, selected: () -> Int,
+        title: String, group: String, names: List<Pair<String, String>>, selected: () -> Int,
         picture: (Int) -> View, pick: (Int) -> Unit
     ) {
         col.addView(TextView(context).apply {
@@ -114,7 +114,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
         var row: LinearLayout? = null
-        names.forEachIndexed { i, name ->
+        names.forEachIndexed { i, (name, display) ->
             if (i % 3 == 0) row = LinearLayout(context).also { col.addView(it) }
             val tile = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -128,7 +128,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
                 addView(picture(i).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
                     LinearLayout.LayoutParams(dp(56), dp(if (group == "服") 104 else 64)))
                 addView(TextView(context).apply {
-                    text = name
+                    text = display
                     textSize = 12f
                     setLines(2)
                     // Keeps two-line labels the same height whatever font draws them.
@@ -165,12 +165,12 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
         held = PersonHeld.NONE, head = PersonHead.NONE,
         mood = PersonMood.NONE, sweat = false, shiver = false
     )
-    picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label }, { selection.top.ordinal },
+    picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label to it.displayLabel }, { selection.top.ordinal },
         { PersonView(context, plain.copy(top = DressTop.entries[it])) }) {
         choose(selection.copy(top = DressTop.entries[it]))
     }
     val cold = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 0.0).copy(shiver = false)
-    picker("マフラー（柄は寒い日だけ）", "マフラー", DressScarf.entries.map { it.label }, { selection.scarf.ordinal },
+    picker("マフラー（柄は寒い日だけ）", "マフラー", DressScarf.entries.map { it.label to it.displayLabel }, { selection.scarf.ordinal },
         { NeckView(context, DressUp(scarf = DressScarf.entries[it]).wear(cold)) }) {
         choose(selection.copy(scarf = DressScarf.entries[it]))
     }

@@ -74,37 +74,44 @@ internal fun Figure.hand(x: Float, y: Float, gripping: Boolean) = saved {
 
 /** Hands pressed to the temples, elbows down and out. */
 internal fun Figure.holdHead() {
-    mirrored(aching) { side ->
-        fun outerEdge() = path {
-            moveTo(66f, 357f)
-            cubicTo(104f, 372f, 150f, 412f, 150f, 446f)
-            cubicTo(150f, 474f, 112f, 476f, 94f, 452f)
-            cubicTo(86f, 442f, 78f, 432f, 70f, 424f)
+    val width = when (cut) {
+        Cut.DOWN -> 62f
+        Cut.WOOL, Cut.OVERCOAT, Cut.RAIN -> 43f
+        else -> 38f
+    }
+    val sx = if (winter) 80f else 68f
+    val sy = 378f
+    val elbowX = 134f + puff * 0.6f
+    val elbowY = 442f
+    mirrored(aching) { _ ->
+        val center = path {
+            moveTo(sx, sy)
+            cubicTo(sx + 26f, sy + 12f, elbowX + 10f, elbowY - 20f, elbowX, elbowY)
+            cubicTo(elbowX - 10f, elbowY + 14f, 114f + puff * 0.3f, 332f, 88f, 240f)
         }
-        fun limb(shape: Path) = if (cut == Cut.TEE) fill(shape, skin) else clothFill(shape)
-        limb(outerEdge().apply { close() })
-        stroke(outerEdge(), ink, 6f)
-        limb(path {
-            moveTo(150f, 446f)
-            cubicTo(150f, 390f, 130f, 300f, 108f, 232f)
-            lineTo(70f, 246f)
-            cubicTo(86f, 310f, 100f, 380f, 104f, 440f)
-            quadTo(126f, 468f, 150f, 446f)
-            close()
-        })
-        stroke(path { moveTo(150f, 448f); cubicTo(150f, 390f, 130f, 300f, 108f, 232f) }, ink, 6f)
-        stroke(path { moveTo(70f, 246f); cubicTo(86f, 310f, 100f, 380f, 106f, 428f) }, ink, 6f)
         if (cut == Cut.TEE) {
-            fun top() = path { moveTo(66f, 357f); cubicTo(90f, 366f, 112f, 384f, 128f, 405f) }
-            clothFill(top().apply { lineTo(98f, 446f); lineTo(70f, 424f); close() })
-            stroke(top().apply { lineTo(98f, 446f) }, ink, 6f)
+            stroke(center, ink, 42f)
+            stroke(center, skin, 31f)
+            val short = path {
+                moveTo(sx, sy)
+                cubicTo(sx + 20f, sy + 10f, sx + 38f, sy + 26f, sx + 50f, sy + 46f)
+            }
+            stroke(short, ink, 50f)
+            clothStroke(short, 40f)
         } else {
-            stroke(path { moveTo(75f, 262f); lineTo(111f, 250f) }, ink, 4f)
+            stroke(center, ink, width + 10f)
+            clothStroke(center, width)
+            // Cuff seam near the wrist, perpendicular to the forearm.
+            val half = width * 0.44f
+            stroke(path { moveTo(92f - half * 0.94f, 256f + half * 0.34f); lineTo(92f + half * 0.94f, 256f - half * 0.34f) }, ink, 3.5f)
+            if (cut == Cut.DOWN) {
+                stroke(path { moveTo(100f, 344f); quadTo(124f, 354f, 146f, 336f) }, ink, 5f)
+            }
         }
         saved {
-            canvas.translate(80f, 210f)
+            canvas.translate(82f, 218f)
             canvas.rotate(-22f)
-            canvas.scale(1.4f, 1.4f)
+            canvas.scale(1.18f, 1.18f)
             hand(0f, 0f, gripping = false)
         }
     }

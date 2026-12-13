@@ -39,9 +39,9 @@ internal fun Figure.body() {
             clothFill(edge().apply { lineTo(side * 128f, 694f); lineTo(side * 101f, 674f); lineTo(side * 79f, 670f); close() })
             stroke(edge(), ink, 7f)
         }
+        val posed = if (holding) (aching + 1f).distinct() else aching
         saved {
-            if (holding) canvas.clipOutPath(innerArmCut(1f))
-            for (side in aching) {
+            for (side in posed) {
                 canvas.clipOutPath(innerArmCut(side))
                 // The resting fingertips reach a little inside the seam.
                 if (cut != Cut.OVERCOAT) {
@@ -53,13 +53,12 @@ internal fun Figure.body() {
         // The cut also takes the short sleeve of the raised arm; put it back over the shirt.
         if (holding && cut == Cut.TEE) shortSleeve()
         // Restore the side seam that used to be the inside outline of the resting arm.
-        for (side in if (holding) aching + 1f else aching) {
-            if (side in aching) {
-                stroke(path { moveTo(side * (cut.seam - 8), 431f); quadTo(side * cut.seam, 530f, side * cut.seam, cut.hem - 5f) }, ink, 6f)
+        for (side in posed) {
+            if (cut != Cut.OVERCOAT) {
+                val bottomY = if (side in aching) cut.hem - 5f else cut.hem
+                stroke(path { moveTo(side * (cut.seam - 8), 431f); quadTo(side * cut.seam, 530f, side * cut.seam, bottomY) }, ink, 6f)
                 // The trouser edge the resting hand used to cover.
-                if (cut != Cut.TEE && cut != Cut.OVERCOAT) stroke(path { moveTo(side * 83f, 642f); lineTo(side * 85.5f, 702f) }, ink, 6f)
-            } else if (cut != Cut.OVERCOAT) {
-                stroke(path { moveTo(cut.seam - 8, 431f); quadTo(cut.seam, 530f, cut.seam, cut.hem) }, ink, 6f)
+                if (cut != Cut.TEE) stroke(path { moveTo(side * 83f, 642f); lineTo(side * 85.5f, 702f) }, ink, 6f)
             }
         }
     }
@@ -106,12 +105,12 @@ private fun Figure.innerArmCut(side: Float) = Path().apply {
         close()
         return@apply
     }
-    moveTo(side * 103f, 366f)
-    quadTo(side * (cut.seam - 4), 395f, side * (cut.seam - 8), 430f)
+    moveTo(side * 84f, 354f)
+    quadTo(side * (cut.seam - 1), 388f, side * (cut.seam - 8), 430f)
     quadTo(side * cut.seam, 520f, side * cut.seam, cut.hem)
     lineTo(side * (cut.seam + cut.flare), 690f)
     lineTo(side * 260f, 690f)
-    lineTo(side * 260f, 366f)
+    lineTo(side * 260f, 354f)
     close()
 }
 
