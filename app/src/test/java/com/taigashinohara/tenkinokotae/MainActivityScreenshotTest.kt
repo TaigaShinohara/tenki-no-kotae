@@ -159,7 +159,7 @@ class MainActivityScreenshotTest {
         // holds today and tomorrow ahead, so the list counts two).
         assertNotNull(
             "detail should show the hourly strip",
-            ScreenshotSupport.findByText(decor, "1時間ごとの予報")
+            ScreenshotSupport.findByText(decor, "これからの時間ごと予報")
         )
         assertNotNull(
             "detail should show the daily list",

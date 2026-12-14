@@ -74,7 +74,7 @@ class MainActivityNavigationTest {
         // Detail: v0.1.47 leads with the hourly strip; the 体感温度
         // hero + UV最大 stat live in the くわしく fold. No figure.
         clickTab(activity, "数値で見る")
-        assertNotNull(ScreenshotSupport.findByText(decor, "1時間ごとの予報"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "これからの時間ごと予報"))
         val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
         assertNotNull("detail should carry the くわしく fold", fold)
         fold!!.performClick()
@@ -165,5 +165,44 @@ class MainActivityNavigationTest {
                 !pictures[0].sameAs(pictures[1]))
             pictures.forEach { it.recycle() }
         }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun systemBack_returnsFromSubScreensAndTabs_andAnswerCardOpensDetail() {
+        val activity = launch()
+        val decor = activity.window.decorView
+
+        // Tapping the 3-row answer card opens Detail.
+        val answerRow = decor.findViewWithTag<android.view.View>("answer/clothing")
+        (answerRow.parent as android.view.View).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(ScreenshotSupport.findByText(decor, "これからの時間ごと予報"))
+
+        // Back from Detail returns to Home.
+        activity.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ScreenshotSupport.hasInstance(decor, PersonView::class.java))
+
+        // Back from PersonIntro returns to Home.
+        ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single().performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(ScreenshotSupport.findByText(decor, "今日の人"))
+        activity.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(ScreenshotSupport.findByText(decor, "今日の人"))
+        assertTrue(ScreenshotSupport.hasInstance(decor, PersonView::class.java))
+
+        // Back from PersonTest returns to Settings; back from Settings returns to Home.
+        clickTab(activity, "設定")
+        decor.findViewWithTag<android.view.View>("version").performLongClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(ScreenshotSupport.findByText(decor, "設定にもどる"))
+        activity.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(ScreenshotSupport.findByText(decor, "地点"))
+        activity.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ScreenshotSupport.hasInstance(decor, PersonView::class.java))
     }
 }

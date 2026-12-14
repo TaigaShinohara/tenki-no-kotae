@@ -3,11 +3,17 @@ package com.taigashinohara.tenkinokotae
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -73,19 +79,77 @@ internal data class DressUp(
 
 /** 着せ替え画面。[weather] はホームの人物と同じ判定、[sky] は同じ空の色（上から下）。 */
 internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
+    val inkNavy = 0xFF1E2C5F.toInt()
+    val subNavy = 0xFF2E3C72.toInt()
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
+
+    fun dialogSurfaceBg(): LayerDrawable {
+        val edge = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xE6FFFFFF.toInt(), 0x66FFFFFF.toInt())
+        ).apply { cornerRadius = dp(28).toFloat() }
+        val fill = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFFF5F9FF.toInt(), 0xFFE8F1FC.toInt())
+        ).apply { cornerRadius = dp(27).toFloat() }
+        return LayerDrawable(arrayOf(edge, fill)).apply {
+            val inset = dp(1)
+            setLayerInset(1, inset, inset, inset, inset)
+        }
+    }
+
+    fun previewFrameBg(): LayerDrawable {
+        val rim = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xCCFFFFFF.toInt(), 0x331E2C5F)
+        ).apply { cornerRadius = dp(20).toFloat() }
+        val skyFill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sky).apply {
+            cornerRadius = dp(19).toFloat()
+        }
+        return LayerDrawable(arrayOf(rim, skyFill)).apply {
+            val inset = dp(1)
+            setLayerInset(1, inset, inset, inset, inset)
+        }
+    }
+
+    fun closePillBg(): StateListDrawable {
+        val normal = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF24346E.toInt(), 0xFF192550.toInt())
+        ).apply { cornerRadius = dp(24).toFloat() }
+        val pressed = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF1C2959.toInt(), 0xFF131D40.toInt())
+        ).apply { cornerRadius = dp(24).toFloat() }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+    }
+
     var selection = DressUp.load(context)
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(8), dp(20), 0)
+        background = dialogSurfaceBg()
+        setPadding(dp(18), dp(20), dp(18), dp(18))
     }
+
+    root.addView(TextView(context).apply {
+        text = "着せ替え"
+        textSize = 18f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(inkNavy)
+        setPadding(dp(4), 0, dp(4), dp(12))
+        if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+    })
+
     val preview = PersonView(context, selection.wear(weather))
     preview.contentDescription = "ホームの今日の人のプレビュー"
     // Leave room for the choices on a short screen.
     val screenDp = context.resources.displayMetrics.run { heightPixels / density }
     val personH = (screenDp * 0.22f).roundToInt().coerceIn(120, 170)
     root.addView(FrameLayout(context).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sky).apply { cornerRadius = dp(20).toFloat() }
+        background = previewFrameBg()
         setPadding(0, dp(8), 0, dp(8))
         addView(preview, FrameLayout.LayoutParams(
             dp((personH * 0.66f).roundToInt()),
@@ -93,7 +157,10 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
             Gravity.CENTER
         ))
     })
-    val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    val col = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 0, 0, dp(4))
+    }
     val refresh = mutableListOf<() -> Unit>()
     fun choose(new: DressUp) {
         if (selection == new) return
@@ -109,13 +176,26 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     ) {
         col.addView(TextView(context).apply {
             text = title
-            textSize = 14f
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(subNavy)
             setPadding(dp(4), dp(16), 0, dp(8))
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
         var row: LinearLayout? = null
         names.forEachIndexed { i, (name, display) ->
             if (i % 3 == 0) row = LinearLayout(context).also { col.addView(it) }
+            val labelView = TextView(context).apply {
+                text = display
+                textSize = 12f
+                setLines(2)
+                // Keeps two-line labels the same height whatever font draws them.
+                if (Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
+                gravity = Gravity.CENTER
+                // The tile stays light in every theme, so the navy line art reads.
+                setTextColor(inkNavy)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
             val tile = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -127,26 +207,22 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
                 isFocusable = true
                 addView(picture(i).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
                     LinearLayout.LayoutParams(dp(56), dp(if (group == "服") 104 else 64)))
-                addView(TextView(context).apply {
-                    text = display
-                    textSize = 12f
-                    setLines(2)
-                    // Keeps two-line labels the same height whatever font draws them.
-                    if (Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
-                    gravity = Gravity.CENTER
-                    // The tile stays light in every theme, so the navy line art reads.
-                    setTextColor(0xff1e2c5f.toInt())
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
+                addView(labelView)
                 setOnClickListener { pick(i) }
             }
             fun mark() {
                 val on = selected() == i
                 tile.isSelected = on
+                labelView.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
                 tile.background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
-                    setColor(0xffdcebfa.toInt())
-                    if (on) setStroke(dp(3), 0xff1e2c5f.toInt())
+                    if (on) {
+                        setColor(0xEBFFFFFF.toInt())
+                        setStroke(dp(3), inkNavy)
+                    } else {
+                        setColor(0xB8FFFFFF.toInt())
+                        setStroke(dp(1), 0x261E2C5F)
+                    }
                 }
             }
             mark()
@@ -176,9 +252,25 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     }
     root.addView(ScrollView(context).apply { addView(col) },
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    AlertDialog.Builder(context).setTitle("着せ替え")
-        .setView(root)
-        .setPositiveButton("閉じる", null).show()
+
+    lateinit var dialog: AlertDialog
+    root.addView(Button(context).apply {
+        text = "閉じる"
+        textSize = 15f
+        isAllCaps = false
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        background = closePillBg()
+        minHeight = dp(48)
+        setPadding(dp(24), 0, dp(24), 0)
+        setOnClickListener { dialog.dismiss() }
+    }, LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(12) })
+
+    dialog = AlertDialog.Builder(context).setView(root).create()
+    dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+    dialog.show()
 }
 
 /** The neckline and chest only, large enough to compare muffler patterns. */

@@ -141,8 +141,12 @@ class MainActivityAiCommentTest {
         val status = awaitText(activity, "状態: モデルが未準備です")
         assertNotNull("the AI section reports the status", status)
         assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "端末AI"))
+        val diagFold = ScreenshotSupport.findByContentDescription(activity.window.decorView, "設定・診断")
+        assertNotNull("diagnostic controls should fold under 設定・診断", diagFold)
+        diagFold!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue(
-            "both action buttons are present",
+            "both action buttons are present inside 設定・診断",
             ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "モデルを準備" } &&
                 ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "生成を試す" }
         )
