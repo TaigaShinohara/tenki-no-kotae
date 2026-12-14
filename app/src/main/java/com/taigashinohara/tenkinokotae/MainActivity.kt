@@ -2115,14 +2115,15 @@ class MainActivity : Activity() {
     }
 
     private fun forecastHeader(days: ForecastDates): LinearLayout {
+        val largeType = fontScale() >= 1.5f
         val bar = LinearLayout(this).apply {
-            orientation = if (fontScale() >= 1.5f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            orientation = if (largeType) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val cityButton = TextView(this).apply {
             text = "${city().name} ▾"
             textSize = 14f; setTextColor(sub); skyHaloSmall(this)
-            minHeight = dp(48); gravity = Gravity.CENTER
+            minHeight = dp(54); gravity = Gravity.CENTER
             // Same face as Settings' city chips: a visible edge says
             // "this is a button" (the ghost face is transparent at rest).
             background = chipGhostBg()
@@ -2130,15 +2131,22 @@ class MainActivity : Activity() {
             isFocusable = true
             setOnClickListener { showScreen(2) }
         }
-        cityButton.setPadding(dp(12), 0, dp(12), 0)
+        cityButton.setPadding(dp(14), 0, dp(14), 0)
         bar.addView(cityButton)
-        val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // Group the two day choices inside one glass pill track so 今日／明日
+        // clearly read as a paired switcher (concentric radii: 27dp track, 24dp pill).
+        val options = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = glassBg(27)
+        }
         val today = todayTokyo()
         val afterMidnight = days.active < today
-        val largeType = fontScale() >= 1.5f
         val hours = prefs.outingHours()
         for (date in listOf(days.active, days.next)) {
             val chosen = date == days.selected
+            val enabled = date == days.active || days.nextAvailable
             val word = when {
                 !afterMidnight -> dayWord(date)
                 date == days.active -> "帰宅まで"
@@ -2154,14 +2162,17 @@ class MainActivity : Activity() {
                     afterMidnight && date == days.next && largeType -> "次の\n外出"
                     else -> word
                 }
-                textSize = 14f; setTextColor(if (chosen) onAccent(accent) else sub)
+                textSize = 14f
+                setTextColor(if (chosen) onAccent(accent) else sub)
+                setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
+                alpha = if (enabled) 1f else 0.45f
                 gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48)
-                setPadding(dp(6), 0, dp(6), 0)
+                setPadding(dp(8), 0, dp(8), 0)
                 background = if (chosen) solidBgStates(accent, 24) else ghostBg(24)
                 contentDescription = if (afterMidnight) "${dateLabel.replace('\n', ' ')}の天気を見る" else "${word}の天気を見る"
                 tag = "forecast-day/$date"
                 isSelected = chosen; isFocusable = true
-                isEnabled = date == days.active || days.nextAvailable
+                isEnabled = enabled
                 setOnClickListener {
                     if (chosen) return@setOnClickListener
                     val accessibilityFocus = isAccessibilityFocused
@@ -2183,7 +2194,11 @@ class MainActivity : Activity() {
             bar.addView(options, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = dp(8)
             })
-        } else bar.addView(options)
+        } else {
+            bar.addView(options, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
+        }
         return bar
     }
 

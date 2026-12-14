@@ -545,17 +545,15 @@ class SkyView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 4) Sun and moon on their arc (upper right).
+        // 4) Sun and moon on their arc (upper right, clear of the header bar).
         val sunrise = st.sunriseMin.toFloat()
         val sunset = st.sunsetMin.toFloat()
         if (now > sunrise && now < sunset && sunVis > 0.02f) {
             val p = (now - sunrise) / (sunset - sunrise)
-            val cx = w * (0.56f + 0.36f * p)
-            // v0.1.10: the arc rides a little higher and flatter (was
-            // base 0.185h, rise 0.105h) so the disc stays in the top
-            // band, clear of the conclusion's first line, and the glow
-            // is a touch smaller (110 -> 96dp).
-            val cy = h * 0.168f - sin(PI * p).toFloat() * h * 0.092f
+            // Keep the disc in the open right sky below the header bar and
+            // scope line (base 0.245h, rise 0.070h -> noon at 0.175h, x 0.68..0.92w).
+            val cx = w * (0.68f + 0.24f * p)
+            val cy = h * 0.245f - sin(PI * p).toFloat() * h * 0.070f
             // v0.1.41: the sun's colors blend with the scene — in
             // the dark scene it is the faint warm glow the contrast
             // scan allows behind text, in the light scene the full
@@ -590,9 +588,9 @@ class SkyView(ctx: Context) : View(ctx) {
             else -> null
         }
         if (moonP != null && moonVis > 0.02f) {
-            val cx = w * (0.56f + 0.36f * moonP)
-            // Same lifted arc as the sun (v0.1.10).
-            val cy = h * 0.168f - sin(PI * moonP).toFloat() * h * 0.092f
+            val cx = w * (0.68f + 0.24f * moonP)
+            // Same header-clear arc as the sun.
+            val cy = h * 0.245f - sin(PI * moonP).toFloat() * h * 0.070f
             val moonCol = Color.rgb(0x9F, 0xB8, 0xCC)
             val breath = breathFactor(animTimeSec)
             // v0.1.41: the two moon faces (a pale daytime moon in
