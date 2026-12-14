@@ -239,7 +239,9 @@ class DressUpTest {
         assertEquals(DressHair.ORIGINAL, previewOf(decorDialog).spec.visibleHair)
 
         ScreenshotSupport.awaitSettled(activity)
-        dialog.dismiss()
+        ScreenshotSupport.findByText(decorDialog, "閉じる")!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(dialog.isShowing)
         assertTrue(ScreenshotSupport.findByText(decor, "服を選ぶ")!!.isShown)
     }
 

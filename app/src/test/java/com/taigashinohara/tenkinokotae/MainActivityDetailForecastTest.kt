@@ -99,7 +99,8 @@ class MainActivityDetailForecastTest {
     @Test
     fun hourlyStripStartsNowAndRunsIntoTomorrow() {
         val decor = launchDetail()
-        assertNotNull(ScreenshotSupport.findByText(decor, "1時間ごとの予報"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "これからの時間ごと予報"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "体感温度と降水"))
         assertNotNull(
             "the strip opens at the current hour",
             ScreenshotSupport.findByText(decor, "現在")
@@ -109,6 +110,9 @@ class MainActivityDetailForecastTest {
             "the strip continues into tomorrow's hours",
             ScreenshotSupport.findByText(decor, "0時")
         )
+        // Switching to tomorrow syncs the hourly strip title to tomorrow.
+        tap(decor, "明日の天気を見る")
+        assertNotNull(ScreenshotSupport.findByText(decor, "明日の時間ごと予報"))
     }
 
     @Test

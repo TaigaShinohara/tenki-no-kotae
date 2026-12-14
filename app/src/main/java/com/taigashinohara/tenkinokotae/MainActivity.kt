@@ -906,6 +906,47 @@ class MainActivity : Activity() {
     private var forecastError: String? = null
     private var loading = false
     private var currentTab = 0
+    private enum class SubScreen { NONE, PERSON_INTRO, PERSON_TEST }
+    private var subScreen = SubScreen.NONE
+    private var backCallbackRegistered = false
+    private val backInvokedCallback: Any? by lazy {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.window.OnBackInvokedCallback { handleBackNavigation() }
+        } else null
+    }
+
+    private fun shouldInterceptBack(): Boolean =
+        subScreen != SubScreen.NONE || currentTab != 0
+
+    private fun updateBackCallback() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val cb = backInvokedCallback as? android.window.OnBackInvokedCallback ?: return
+        val want = shouldInterceptBack()
+        if (want && !backCallbackRegistered) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb
+            )
+            backCallbackRegistered = true
+        } else if (!want && backCallbackRegistered) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            backCallbackRegistered = false
+        }
+    }
+
+    private fun handleBackNavigation(): Boolean = when {
+        subScreen == SubScreen.PERSON_INTRO -> { showScreen(0); true }
+        subScreen == SubScreen.PERSON_TEST -> { showScreen(2); true }
+        currentTab != 0 -> { showScreen(0); true }
+        else -> false
+    }
+
+    @Deprecated("Fallback for API < 33 and Robolectric onBackPressed tests")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!handleBackNavigation()) {
+            super.onBackPressed()
+        }
+    }
     /**
      * Set when fresh data is on its way in; the next Home build stages
      * its elements in (conclusion -> chips -> small lines). Tab
@@ -1017,9 +1058,11 @@ class MainActivity : Activity() {
         // as one rounded glass pill with side margins, and each tab
         // leads with its picture (HOME / CHART / SLIDERS), the
         // selected tab a solid navy pill inside it (see showScreen).
+        val stackedTabs = fontScale() >= 1.3f
         val tabWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(10), dp(16), dp(16))
+            if (stackedTabs) setPadding(dp(16), dp(6), dp(16), dp(12))
+            else setPadding(dp(16), dp(10), dp(16), dp(16))
         }
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1033,13 +1076,14 @@ class MainActivity : Activity() {
                 text = name
                 textSize = 14f
                 gravity = Gravity.CENTER
-                if (fontScale() < 1.3f) setPadding(dp(6), 0, 0, 0)
+                if (stackedTabs) setPadding(0, dp(2), 0, 0) else setPadding(dp(6), 0, 0, 0)
             }
             val icon = IconView(this, tabIcons[i], sub)
             val root = LinearLayout(this).apply {
-                orientation = if (fontScale() >= 1.3f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                orientation = if (stackedTabs) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 minimumHeight = dp(56)
+                if (stackedTabs) setPadding(dp(4), dp(4), dp(4), dp(4))
                 contentDescription = name
                 isClickable = true
                 isFocusable = true
@@ -1198,6 +1242,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {
+            (backInvokedCallback as? android.window.OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backCallbackRegistered = false
+        }
         ++loadGeneration
         for (gen in liveConnections.keys.toList()) stopGeneration(gen)
         aiScope.cancel()
@@ -1583,6 +1633,21 @@ class MainActivity : Activity() {
             skyHaloSmall(this)
         })
         col.addView(primaryButton("もう一度試す") { loadWeather() })
+        col.addView(TextView(this).apply {
+            text = "地点を変更（${city().name}）"
+            textSize = 14f
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            setPadding(dp(20), 0, dp(20), 0)
+            background = chipGhostBg()
+            contentDescription = "地点を変更、${city().name}"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showScreen(2) }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
         if (network) {
             col.addView(disclosure("エラーの詳細") {
                 sectionDesc(msg)
@@ -1626,6 +1691,8 @@ class MainActivity : Activity() {
 
     private fun showScreen(idx: Int) {
         currentTab = idx
+        subScreen = SubScreen.NONE
+        updateBackCallback()
         // The saved Detail scroll position belongs to the Detail visit
         // that produced it; leaving the tab ends that visit.
         if (idx != 1) detailScrollY = 0
@@ -1734,13 +1801,16 @@ class MainActivity : Activity() {
             isFocusable = true
             contentDescription = listOf(label, answer, note).filter { it.isNotEmpty() }.joinToString("、")
         }
-        val iv = IconView(this, icon, if (quiet) sub else accent)
+        val iv = IconView(this, icon, if (quiet) sub else accent).apply {
+            if (quiet) alpha = 0.65f
+        }
         iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
         fun text(value: String, size: Float, color: Int) = TextView(this).apply {
             text = value
             textSize = size
             setTextColor(color)
+            if (quiet) alpha = 0.65f
             textLocale = java.util.Locale.JAPANESE
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
@@ -1750,8 +1820,11 @@ class MainActivity : Activity() {
         val main = text(answer, 18f, if (quiet) sub else ink).apply {
             if (!quiet) setTypeface(null, Typeface.BOLD)
         }
+        val noteView = if (note.isNotEmpty()) text(note, 13f, sub) else null
         val words = LinearLayout(this).apply {
-            val beside = fontScale() <= 1f && answer.length + note.length <= 16
+            val availPx = (resources.displayMetrics.widthPixels - dp(108)).coerceAtLeast(0)
+            val beside = fontScale() <= 1f && noteView != null &&
+                (main.paint.measureText(answer) + noteView.paint.measureText(note) + dp(8) <= availPx)
             orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, 0, 0)
@@ -1760,7 +1833,10 @@ class MainActivity : Activity() {
                 if (beside) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             )
-            if (note.isNotEmpty()) addView(text(note, 13f, sub))
+            noteView?.let {
+                if (beside) it.setPadding(dp(8), 0, 0, 0)
+                addView(it)
+            }
         }
         row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
@@ -2315,6 +2391,7 @@ class MainActivity : Activity() {
         val person = PersonView(this, personSpec)
         if (weatherPerson == null) personRow.visibility = View.GONE
         // Tapping the figure opens its introduction (v0.1.50).
+        person.foreground = ghostBg(24)
         person.setOnClickListener { showPersonIntro(personSpec) }
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
@@ -2440,7 +2517,10 @@ class MainActivity : Activity() {
         val answers = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = glassBg(24)
+            foreground = ghostBg(24)
             setPadding(dp(16), dp(4), dp(16), dp(4))
+            isClickable = true
+            setOnClickListener { showScreen(1) }
         }
         fun addAnswer(row: LinearLayout) {
             answers.addView(row)
@@ -2470,9 +2550,14 @@ class MainActivity : Activity() {
             },
             if (noSunscreen || sun == null) "" else sunChip, quiet = noSunscreen
         ))
-        col.addView(answers, LinearLayout.LayoutParams(
+        val answersLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
+        ).apply { topMargin = dp(10) }
+        col.addView(answers, answersLp)
+        tighten.add {
+            answers.setPadding(dp(16), dp(2), dp(16), dp(2))
+            answersLp.topMargin = dp(4)
+        }
         intro.add(answers)
         advice.returnContrast?.let {
             val line = smallLine(IconKind.MOON, "帰宅時", it, ink)
@@ -2515,8 +2600,27 @@ class MainActivity : Activity() {
                 isFocusable = true
                 minHeight = dp(48)
                 gravity = Gravity.CENTER_VERTICAL
-                setOnClickListener { loadWeather() }
+                setOnClickListener { loadWeather(force = true) }
                 textSize = 13f; setTextColor(sub)
+                skyHaloSmall(this)
+            })
+        } else if (forecastFetchedAt > 0L) {
+            addLine(TextView(this).apply {
+                val acquired = DateTimeFormatter.ofPattern("M/d H:mm", java.util.Locale.JAPAN)
+                    .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(forecastFetchedAt))
+                text = "${acquired} 取得 ・ 更新"
+                tag = "home-freshness"
+                contentDescription = "${acquired}取得の予報、タップして更新"
+                isClickable = true
+                isFocusable = true
+                minHeight = dp(36)
+                gravity = Gravity.CENTER_VERTICAL
+                background = ghostBg(12)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setOnClickListener { loadWeather(force = true) }
+                textSize = 12f
+                setTextColor(sub)
+                alpha = 0.85f
                 skyHaloSmall(this)
             })
         }
@@ -2532,7 +2636,10 @@ class MainActivity : Activity() {
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
-        if (lineCount > 0) lines.setPadding(0, dp(10), 0, 0)
+        if (lineCount > 0) {
+            lines.setPadding(0, dp(6), 0, 0)
+            tighten.add { lines.setPadding(0, dp(2), 0, 0) }
+        }
         col.addView(lines)
         intro.add(lines)
 
@@ -2569,6 +2676,8 @@ class MainActivity : Activity() {
      * 空はホームのものをそのまま引き継ぐ。
      */
     private fun showPersonIntro(spec: PersonSpec) {
+        subScreen = SubScreen.PERSON_INTRO
+        updateBackCallback()
         val col = column()
         col.addView(TextView(this).apply {
             text = "今日の人"
@@ -2859,13 +2968,13 @@ class MainActivity : Activity() {
      * numbers behind it are the same hours the folded table lists
      * in full.
      */
-    private fun hourlyStrip(entries: List<Pair<DayForecast, HourEntry>>): View {
+    private fun hourlyStrip(entries: List<Pair<DayForecast, HourEntry>>, showNow: Boolean = true): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, 0)
         }
         entries.forEachIndexed { i, (day, e) ->
-            row.addView(hourCell(day, e, now = i == 0))
+            row.addView(hourCell(day, e, now = showNow && i == 0))
         }
         return android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -3045,13 +3154,19 @@ class MainActivity : Activity() {
         val pres = Rules.pressure(today, sensitivity())
         val sortedHours = today.hours.sortedBy { it.hour }
 
-        // ---- 1時間ごとの予報 (v0.1.47): the ordinary weather face —
-        // a strip of hour cells from now through tomorrow ----
-        val stripHours = upcomingHours(f)
+        // ---- 1時間ごとの予報 (v0.1.47): synced with selected day when tomorrow is chosen ----
+        val tomorrowSelected = days.selected == todayTokyo().plusDays(1)
+        val selectedDayHours = if (tomorrowSelected) {
+            f.day(days.selected.toString())?.let { d ->
+                d.hours.sortedBy { it.hour }.map { d to it }
+            }.orEmpty()
+        } else emptyList()
+        val stripHours = if (selectedDayHours.isNotEmpty()) selectedDayHours else upcomingHours(f)
+        val stripTitle = if (selectedDayHours.isNotEmpty()) "明日の時間ごと予報" else "これからの時間ごと予報"
         if (stripHours.isNotEmpty()) {
             val stripCard = glassCard(16)
-            cardTitle(stripCard, IconKind.CLOCK, "1時間ごとの予報")
-            stripCard.addView(hourlyStrip(stripHours))
+            cardTitle(stripCard, IconKind.CLOCK, stripTitle)
+            stripCard.addView(hourlyStrip(stripHours, showNow = selectedDayHours.isEmpty()))
             col.addView(stripCard)
         }
 
@@ -3121,10 +3236,10 @@ class MainActivity : Activity() {
         val detailHourRange = if (crossesMidnight) outing.offsets else 0..23
         val series = DetailChartSeries(detailHourRange, sortedHours)
 
-        // ---- 降水カード (v0.1.47): the day's shape — feel line +
+        // ---- 体感温度と降水カード (v0.1.47): the day's shape — feel line +
         // rain bars — as its own block, out of the hero card ----
         val rainCard = glassCard(12)
-        cardTitle(rainCard, IconKind.CLOUD_RAIN, "降水")
+        cardTitle(rainCard, IconKind.CLOUD_RAIN, "体感温度と降水")
         rainCard.addView(TextView(this).apply {
             text = series.legend(largeType = fontScale() >= 1.3f)
             textSize = 13f; setTextColor(sub)
@@ -3438,6 +3553,9 @@ class MainActivity : Activity() {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = barColor; strokeWidth = 1.7f * d; strokeCap = Paint.Cap.ROUND
             }
+            val zeroPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(barColor, 76); strokeWidth = 1.1f * d; strokeCap = Paint.Cap.ROUND
+            }
             val halfBar = minOf(6f * d, pitch * 0.29f)
             val cross = minOf(3f * d, pitch * 0.25f)
             val peak = series.peakRain
@@ -3455,7 +3573,7 @@ class MainActivity : Activity() {
                         canvas.drawLine(cx - cross, rainBase - 2 * cross, cx + cross, rainBase, paint)
                         canvas.drawLine(cx + cross, rainBase - 2 * cross, cx - cross, rainBase, paint)
                     }
-                    0.0 -> canvas.drawLine(cx - halfBar, rainBase, cx + halfBar, rainBase, paint)
+                    0.0 -> canvas.drawLine(cx - halfBar * 0.7f, rainBase, cx + halfBar * 0.7f, rainBase, zeroPaint)
                     else -> canvas.drawRect(cx - halfBar, rainBase - barHeight(rain), cx + halfBar, rainBase, paint)
                 }
                 if (labelEveryValue) {
@@ -3502,7 +3620,14 @@ class MainActivity : Activity() {
             if (plotW <= 0f || plotH <= 0f) return
             var minV = values.minOrNull() ?: 0.0
             var maxV = values.maxOrNull() ?: 0.0
-            if (maxV - minV < 1.0) { maxV += 0.5; minV -= 0.5 } else { maxV += 0.3; minV -= 0.3 }
+            if (maxV - minV < 8.0) {
+                val mid = (minV + maxV) / 2.0
+                minV = mid - 4.0
+                maxV = mid + 4.0
+            } else {
+                maxV += 0.3
+                minV -= 0.3
+            }
             fun x(i: Int): Float = padX + i / (values.size - 1).toFloat() * plotW
             fun y(v: Double): Float =
                 padY + ((maxV - v) / (maxV - minV)).toFloat() * plotH
@@ -3552,103 +3677,202 @@ class MainActivity : Activity() {
         return null
     }
 
+    private fun settingsSectionCard(
+        title: String,
+        icon: IconKind,
+        desc: String? = null,
+        topMarginDp: Int = 12,
+        body: LinearLayout.() -> Unit
+    ): LinearLayout {
+        val card = glassCard(topMarginDp)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iv = IconView(this, icon, ink)
+        iv.contentDescription = title
+        head.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
+        head.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), 0, 0, 0)
+        })
+        card.addView(head)
+        if (desc != null) {
+            card.addView(TextView(this).apply {
+                text = desc
+                textSize = 13f
+                setTextColor(sub)
+                setPadding(0, dp(4), 0, 0)
+                lineHeight = dp(20)
+            })
+        }
+        val contentWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, 0)
+            body()
+        }
+        card.addView(contentWrap)
+        return card
+    }
+
+    private fun settingsActionRow(
+        icon: IconKind,
+        label: String,
+        value: String,
+        tag: String? = null,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val stacked = fontScale() >= 1.5f
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            background = glassBg(24)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = ghostBg(16)
+            isClickable = true
+            isFocusable = true
+            if (tag != null) this.tag = tag
+            contentDescription = "$label、$value"
+            setOnClickListener { onClick() }
+        }
+        val iv = IconView(this, icon, ink).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        row.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val labelView = TextView(this).apply {
+            text = label
+            textSize = 16f
+            setTextColor(ink)
+            setTypeface(null, Typeface.BOLD)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { row.performClick() }
+        }
+        val valueView = TextView(this).apply {
+            text = value
+            textSize = 14f
+            setTextColor(sub)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { row.performClick() }
+        }
+        if (stacked) {
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(8), 0)
+                addView(labelView)
+                addView(valueView.apply { setPadding(0, dp(2), 0, 0) })
+            }
+            row.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            row.addView(
+                labelView.apply { setPadding(dp(10), 0, dp(8), 0) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(valueView)
+        }
+        row.addView(TextView(this).apply {
+            text = "›"
+            textSize = 18f
+            setTextColor(sub)
+            setPadding(dp(6), 0, 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { row.performClick() }
+        })
+        card.addView(row)
+        return card
+    }
+
     private fun showSettings() {
         val previous = content.findViewWithTag<ScrollView>("settings-scroll")
         val oldY = previous?.scrollY ?: 0
         val oldFocus = previous?.findFocus()?.tag as? String
         val oldA11y = previous?.let(::accessibilityFocus)?.tag as? String
         val col = column()
-        // No screen title (v0.1.7): the selected tab below already says
-        // 設定. The 地点 section also has no description — "天気を見る
-        // 場所です" only restated the label (v0.1.7).
-        col.addView(sectionLabel("地点", IconKind.PIN))
-        col.addView(sectionCard(cityChips()))
+        // No screen title (v0.1.7): the selected tab below already says 設定.
+        col.addView(settingsSectionCard("地点", IconKind.PIN, topMarginDp = 0) {
+            addView(cityChips())
+        })
 
         val hours = prefs.outingHours()
-        col.addView(sectionCard(primaryButton("外出する時間　" + hours.label) {
+        col.addView(settingsActionRow(IconKind.CLOCK, "外出する時間", hours.label, tag = "outing-hours") {
             showOutingHoursPicker(this, hours) { selected ->
                 settingChanged("outing-hours", "外出する時間を${selected.label}に変更しました")
                 prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
                 TenkiWidgetProvider.requestUpdate(this)
                 showScreen(2)
             }
-        }.apply { tag = "outing-hours" }))
+        })
 
-        col.addView(sectionLabel("体感の感じ方", IconKind.SHIRT_LONG))
-        col.addView(sectionDesc("寒がり＝1枚厚く／暑がり＝1枚薄く"))
         val feelValues = listOf(1, 0, -1)
-        col.addView(sectionCard(
-            segmentedControl(
+        col.addView(settingsSectionCard("体感の感じ方", IconKind.SHIRT_LONG, "寒がり＝1枚厚く／暑がり＝1枚薄く") {
+            addView(segmentedControl(
                 listOf("寒がり", "ふつう", "暑がり"),
                 feelValues.indexOf(feelOffset()).coerceAtLeast(0), "体感の感じ方"
             ) { i ->
                 prefs.edit().putInt("feel", feelValues[i]).apply()
-                TenkiWidgetProvider.requestUpdate(this)
+                TenkiWidgetProvider.requestUpdate(this@MainActivity)
                 showScreen(2)
-            }
-        ))
+            })
+        })
 
-        col.addView(sectionLabel("気圧の感度", IconKind.PRESSURE_FALL))
-        col.addView(sectionDesc("敏感＝早めに／弱い＝大きな下がりだけ"))
         val sensValues = listOf(0, 1, 2)
-        col.addView(sectionCard(
-            segmentedControl(
+        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感＝早めに／弱い＝大きな下がりだけ") {
+            addView(segmentedControl(
                 listOf("弱い", "ふつう", "敏感"),
                 sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
             ) { i ->
                 prefs.edit().putInt("sens", sensValues[i]).apply()
-                TenkiWidgetProvider.requestUpdate(this)
+                TenkiWidgetProvider.requestUpdate(this@MainActivity)
                 showScreen(2)
-            }
-        ))
+            })
+        })
 
-        // 空の動き (v0.1.39): the user's own off switch for the
-        // living sky, next to the system's reduced-motion setting
-        // SkyView already honors. Off freezes the sky into the
-        // still picture of the same state — weather and time still
-        // read from the colors and the elements' places.
-        col.addView(sectionLabel("空の動き", IconKind.SUN))
+        // 空の動き (v0.1.39): the user's own off switch for the living sky.
         val motionValues = listOf(true, false)
-        col.addView(sectionCard(
-            segmentedControl(
+        col.addView(settingsSectionCard("空の動き", IconKind.SUN) {
+            addView(segmentedControl(
                 listOf("オン", "オフ"),
                 motionValues.indexOf(skyMotion()).coerceAtLeast(0), "空の動き"
             ) { i ->
                 prefs.edit().putBoolean("skymotion", motionValues[i]).apply()
                 applySkyMotion()
                 showScreen(2)
-            }
-        ))
+            })
+        })
 
-        // 端末AI (v0.1.51): the guide's three-piece set — status,
-        // 「モデルを準備」 (the only place a model download can
-        // start; the normal flow never downloads on its own), and
-        // 「生成を試す」. The last failure's diagnostics detail is
-        // readable here and only here: user-facing copy elsewhere
-        // never carries a raw native message.
-        col.addView(sectionLabel("端末AI", IconKind.CHART))
-        col.addView(sectionDesc("使える端末では、ホームに「今日のひとこと」が1行出ます"))
+        // 端末AI (v0.1.51): status stays visible; model preparation,
+        // verification, and diagnostic details fold under 設定・診断.
         val aiStatusText = TextView(this).apply {
             text = "状態を確認しています…"
             textSize = 14f; setTextColor(ink)
             lineHeight = dp(22)
-            skyHaloSmall(this)
         }
         val aiNoteText = TextView(this).apply {
             textSize = 13f; setTextColor(sub)
             lineHeight = dp(20)
-            skyHaloSmall(this)
+            setPadding(0, dp(8), 0, 0)
         }
         val aiErrorText = TextView(this).apply {
             textSize = 12f; setTextColor(sub)
             lineHeight = dp(18)
-            skyHaloSmall(this)
+            setPadding(0, dp(4), 0, 0)
         }
         lateinit var prepareAiButton: Button
         lateinit var tryAiButton: Button
         fun refreshAiError() {
-            aiErrorText.text =
-                aiBackend.lastErrorDetail?.let { "直近のエラー（診断用）: $it" }.orEmpty()
+            val detail = aiBackend.lastErrorDetail?.let { "直近のエラー（診断用）: $it" }.orEmpty()
+            aiErrorText.text = detail
+            aiErrorText.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
         }
         fun refreshAiStatus() {
             val gen = ++settingsGen
@@ -3705,10 +3929,15 @@ class MainActivity : Activity() {
                 refreshAiError()
             }
         }
-        col.addView(sectionCard(LinearLayout(this).apply {
+        val aiDiagBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(aiStatusText)
-            addView(prepareAiButton)
+            setPadding(0, dp(8), 0, 0)
+            addView(
+                prepareAiButton,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
             addView(
                 tryAiButton,
                 LinearLayout.LayoutParams(
@@ -3717,18 +3946,29 @@ class MainActivity : Activity() {
             )
             addView(aiNoteText)
             addView(aiErrorText)
-        }))
+        }
+        col.addView(settingsSectionCard(
+            "端末AI",
+            IconKind.CHART,
+            "使える端末では、ホームに「今日のひとこと」、数値タブに詳しい解説が出ます"
+        ) {
+            addView(aiStatusText)
+            val diagFold = disclosure("設定・診断") {
+                (aiDiagBody.parent as? ViewGroup)?.removeView(aiDiagBody)
+                aiDiagBody
+            }.apply { setPadding(0, dp(6), 0, 0) }
+            addView(diagFold)
+        })
         refreshAiError()
         refreshAiStatus()
 
-        col.addView(sectionLabel("着せ替え", IconKind.TEE))
-        col.addView(sectionCard(primaryButton("服を選ぶ") {
+        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "着せ替え") {
             val sky = skyView.skyState!!
             showDressUp(
                 this, homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
                 intArrayOf(sky.top, sky.mid, sky.bot)
             )
-        }))
+        })
 
         // Footer carries the version only (v0.1.7): the two attribution
         // lines duplicated the Detail screen, which keeps the active
@@ -3781,6 +4021,8 @@ class MainActivity : Activity() {
      * selection. Nothing here is persisted and Home never reads it.
      */
     private fun showPersonTest() {
+        subScreen = SubScreen.PERSON_TEST
+        updateBackCallback()
         val today = forecast?.day(todayStr())
         val autoRank = today?.let { Rules.clothing(it, feelOffset()).rank } ?: 3
         val auto = previewWeather(today, autoRank)
@@ -3788,8 +4030,21 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // ---- sky + person preview ----
-        val preview = FrameLayout(this)
+        // ---- sky + person preview: rounded sky window so there is no hard horizontal seam ----
+        val previewRadius = dp(24).toFloat()
+        val preview = FrameLayout(this).apply {
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, previewRadius)
+                }
+            }
+            clipToOutline = true
+            foreground = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = previewRadius
+                setStroke(dp(1), argb(140, 255, 255, 255))
+            }
+        }
         val sky = SkyView(this)
         sky.skyState = testSkyState(today)
         preview.addView(
@@ -3810,11 +4065,15 @@ class MainActivity : Activity() {
         preview.addView(pv, pLp)
         root.addView(
             preview,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(330))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(310)).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                topMargin = dp(12)
+            }
         )
 
         // ---- slot controls ----
-        val col = column()
+        val col = column().apply { setPadding(dp(20), dp(12), dp(20), dp(24)) }
         fun label(text: String) {
             col.addView(TextView(this).apply {
                 this.text = text
