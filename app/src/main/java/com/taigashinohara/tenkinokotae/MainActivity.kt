@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -16,10 +17,14 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -754,6 +759,18 @@ class MainActivity : Activity() {
          */
         internal var aiClientFactory: () -> OnDeviceTextClient = { MlKitNanoClient() }
 
+        /**
+         * Test seams for the loading and error screens. Production
+         * leaves both off. [holdLoading] paints the loading screen
+         * and does not start a fetch. [failFetch] skips the network
+         * and shows the friendly error. [slowLoadAfterMs] is how long
+         * the calm loading line stays before the "this is taking a
+         * while" line and the retry button.
+         */
+        internal var holdLoading = false
+        internal var failFetch = false
+        internal var slowLoadAfterMs = 8_000L
+
         /** Today in Asia/Tokyo, as read through the [nowMillis] seam. */
         private fun nowTokyo() = Instant.ofEpochMilli(nowMillis()).atZone(WidgetSnapshot.tokyo).toLocalDateTime()
         internal fun todayTokyo(): LocalDate = nowTokyo().toLocalDate()
@@ -906,7 +923,7 @@ class MainActivity : Activity() {
     private var forecastError: String? = null
     private var loading = false
     private var currentTab = 0
-    private enum class SubScreen { NONE, PERSON_INTRO, PERSON_TEST }
+    private enum class SubScreen { NONE, PERSON_INTRO, PERSON_TEST, AREA }
     private var subScreen = SubScreen.NONE
     private var backCallbackRegistered = false
     private val backInvokedCallback: Any? by lazy {
@@ -916,7 +933,8 @@ class MainActivity : Activity() {
     }
 
     private fun shouldInterceptBack(): Boolean =
-        subScreen != SubScreen.NONE || currentTab != 0
+        (subScreen == SubScreen.AREA && ForecastStore.savedCity(prefs) == null).not() &&
+            (subScreen != SubScreen.NONE || currentTab != 0)
 
     private fun updateBackCallback() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
@@ -934,6 +952,8 @@ class MainActivity : Activity() {
     }
 
     private fun handleBackNavigation(): Boolean = when {
+        subScreen == SubScreen.AREA && ForecastStore.savedCity(prefs) != null -> { showScreen(currentTab); true }
+        subScreen == SubScreen.AREA -> false
         subScreen == SubScreen.PERSON_INTRO -> { showScreen(0); true }
         subScreen == SubScreen.PERSON_TEST -> { showScreen(2); true }
         currentTab != 0 -> { showScreen(0); true }
@@ -992,22 +1012,29 @@ class MainActivity : Activity() {
     private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val checkTime = Runnable { checkForecastTime() }
     private val applySharedForecast = Runnable {
-        if (resumed && !loadInFlight) {
+        val area = ForecastStore.savedCity(prefs)
+        if (resumed && !loadInFlight && area != null) {
             val previousTime = forecastFetchedAt
             val previousSource = backupMode
-            if (showCachedForecast(city()) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
+            if (showCachedForecast(area) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
                 staleCache = false
                 forecastError = null
-                if (currentTab != 2) showScreen(currentTab)
+                if (currentTab != 2 && subScreen != SubScreen.AREA) showScreen(currentTab)
             }
         }
     }
     private val cacheListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        val name = city().name
-        if (key == "cache_at_$name" || key == "metcache_at_$name") {
+        val name = ForecastStore.savedCity(prefs)?.name
+        if (name != null && (key == "cache_at_$name" || key == "metcache_at_$name")) {
             clockHandler.removeCallbacks(applySharedForecast)
             clockHandler.post(applySharedForecast)
         }
+    }
+    private val slowHint = Runnable { if (loading) showLoading(slow = true) }
+    private fun clearSlowHint() { clockHandler.removeCallbacks(slowHint) }
+    private fun armSlowHint() {
+        clockHandler.removeCallbacks(slowHint)
+        clockHandler.postDelayed(slowHint, slowLoadAfterMs.coerceAtLeast(0L))
     }
     /**
      * A load generation is still fetching (FETCH_REVIEW #2): plain
@@ -1031,7 +1058,7 @@ class MainActivity : Activity() {
      */
     private var bakedSceneDark: Boolean? = null
 
-    private fun city(): City = ForecastStore.city(prefs)
+    private fun city(): City = ForecastStore.savedCity(prefs) ?: error("地域がまだ選ばれていません")
     private fun feelOffset(): Int = prefs.getInt("feel", 0)
     private fun sensitivity(): Int = prefs.getInt("sens", 1)
 
@@ -1151,8 +1178,9 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (selectWidgetOuting(intent)) {
-            showCachedForecast(city())
+        val area = ForecastStore.savedCity(prefs)
+        if (area != null && selectWidgetOuting(intent)) {
+            showCachedForecast(area)
             showScreen(0)
         } else if (intent.action == ACTION_REFRESH_WIDGET) {
             showScreen(0)
@@ -1209,14 +1237,22 @@ class MainActivity : Activity() {
         lastOutingDate = activeDate
         lastNight = night
 
+        val area = ForecastStore.savedCity(prefs)
+        if (area == null) {
+            applyBackground()
+            if (currentTab != 2 && subScreen == SubScreen.NONE) showAreaPicker(firstRun = true)
+            clockHandler.removeCallbacks(checkTime)
+            clockHandler.postDelayed(checkTime, 60_000L)
+            return
+        }
         val expired = forecast != null && !ForecastStore.valid(forecastFetchedAt, now)
         val refreshDue = now - maxOf(forecastFetchedAt, lastAttemptAt) >= ForecastStore.REFRESH_MS
         applyBackground()
-        val reload = (calendarChanged || expired || refreshDue) && !loadInFlight
-        if (!reload && (boundary || hourChanged)) showCachedForecast(city())
+        val reload = (calendarChanged || expired || refreshDue) && !loadInFlight && subScreen != SubScreen.AREA
+        if (!reload && (boundary || hourChanged) && subScreen != SubScreen.AREA) showCachedForecast(area)
         if (reload) {
             loadWeather()
-        } else if (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true) {
+        } else if (subScreen != SubScreen.AREA && (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true)) {
             if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
             val scrollY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
             showScreen(currentTab)
@@ -1237,6 +1273,7 @@ class MainActivity : Activity() {
         prefs.unregisterOnSharedPreferenceChangeListener(cacheListener)
         clockHandler.removeCallbacks(applySharedForecast)
         clockHandler.removeCallbacks(checkTime)
+        clockHandler.removeCallbacks(slowHint)
         if (::skyView.isInitialized) skyView.stopAnimation()
         super.onPause()
     }
@@ -1329,6 +1366,13 @@ class MainActivity : Activity() {
      * ignored — the retry-hammering guard.
      */
     private fun loadWeather(force: Boolean = false) {
+        val target = ForecastStore.savedCity(prefs)
+        if (target == null) {
+            clearSlowHint()
+            loading = false
+            if (currentTab != 2 && subScreen == SubScreen.NONE) showAreaPicker(firstRun = true)
+            return
+        }
         if (loadInFlight && !force) return
         val gen = ++loadGeneration
         // Actually stop the superseded generations' in-flight fetches:
@@ -1341,7 +1385,6 @@ class MainActivity : Activity() {
         forecastError = null
         staleCache = false
         detailScrollY = 0
-        val target = city()
         val requestedAt = nowMillis()
         lastAttemptAt = requestedAt
 
@@ -1355,6 +1398,11 @@ class MainActivity : Activity() {
             forecastFetchedAt = 0L
         }
         showScreen(currentTab)
+        if (holdLoading && loading) {
+            armSlowHint()
+            return
+        }
+        if (loading) armSlowHint() else clearSlowHint()
 
         thread { runFetch(gen, target, cachedShown, requestedAt) }
     }
@@ -1385,6 +1433,21 @@ class MainActivity : Activity() {
      * cache nor paint the screen.
      */
     private fun runFetch(gen: Int, target: City, cachedShown: Boolean, requestedAt: Long) {
+        if (failFetch) {
+            runOnUiThread {
+                if (gen != loadGeneration) return@runOnUiThread
+                clearSlowHint()
+                loading = false
+                loadInFlight = false
+                if (!cachedShown) {
+                    forecast = null
+                    forecastFetchedAt = 0L
+                    forecastError = "通信できませんでした"
+                }
+                if (currentTab != 2 && subScreen != SubScreen.AREA) showScreen(currentTab)
+            }
+            return
+        }
         fun current() = gen == loadGeneration
         val isCancelled = { !current() }
         val register: (HttpURLConnection) -> Unit = { conn ->
@@ -1415,9 +1478,12 @@ class MainActivity : Activity() {
                 showCachedForecast(target)
                 staleCache = false
                 loading = false
+                clearSlowHint()
                 if (settle) loadInFlight = false
                 introAnimate = animate
-                showScreen(currentTab)
+                // A refresh that lands while the area list is open must
+                // not throw that list away.
+                if (currentTab != 2 && subScreen != SubScreen.AREA) showScreen(currentTab)
                 TenkiWidgetProvider.requestUpdate(this)
             }
             return true
@@ -1438,6 +1504,7 @@ class MainActivity : Activity() {
             stopGeneration(gen)
             runOnUiThread {
                 if (!current()) return@runOnUiThread
+                clearSlowHint()
                 loading = false
                 loadInFlight = false
                 if (showCachedForecast(target)) {
@@ -1448,7 +1515,7 @@ class MainActivity : Activity() {
                     forecastFetchedAt = 0L
                     forecastError = primaryError?.message ?: "不明なエラー"
                 }
-                if (currentTab != 2) showScreen(currentTab)
+                if (currentTab != 2 && subScreen != SubScreen.AREA) showScreen(currentTab)
             }
         }
 
@@ -1616,63 +1683,94 @@ class MainActivity : Activity() {
         return section
     }
 
+    private fun centeredLine(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            if (bold) setTypeface(null, Typeface.BOLD)
+            skyHaloSmall(this)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
     private fun showError(msg: String, network: Boolean = true) {
         content.removeAllViews()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
-        col.addView(TextView(this).apply {
-            text = if (network) "予報を取得できませんでした" else "予報がまだありません"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(ink)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
-            skyHaloSmall(this)
-        })
-        col.addView(primaryButton("もう一度試す") { loadWeather() })
-        col.addView(TextView(this).apply {
-            text = "地点を変更（${city().name}）"
-            textSize = 14f
-            setTextColor(ink)
-            gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setPadding(dp(20), 0, dp(20), 0)
-            background = chipGhostBg()
-            contentDescription = "地点を変更、${city().name}"
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showScreen(2) }
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) })
+        val area = ForecastStore.savedCity(prefs)?.name
+        col.addView(centeredLine(
+            if (network) "予報を取れませんでした" else "予報がまだありません",
+            20f, ink, bold = true
+        ).apply { setPadding(0, 0, 0, dp(8)) })
+        col.addView(centeredLine(
+            if (network) "もう一度試すか、地域を変えてみてください。" else "外出する時間の予報がありません。",
+            15f, sub
+        ).apply { setPadding(0, 0, 0, dp(16)) })
+        col.addView(primaryButton("もう一度試す") { loadWeather(force = true) })
+        if (area != null) {
+            col.addView(TextView(this).apply {
+                text = "地域を変える（$area）"
+                textSize = 14f
+                setTextColor(ink)
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setPadding(dp(20), 0, dp(20), 0)
+                background = chipGhostBg()
+                contentDescription = "地点を変更、$area"
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openAreaPicker() }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) })
+        }
         if (network) {
-            col.addView(disclosure("エラーの詳細") {
+            col.addView(disclosure("くわしい理由") {
                 sectionDesc(msg)
             })
         }
         content.addView(scrollOf(col).apply { isFillViewport = true })
     }
 
-    private fun showLoading() {
+    private fun showLoading(slow: Boolean = false) {
         content.removeAllViews()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         val pb = ProgressBar(this)
         pb.indeterminateDrawable?.setColorFilter(accent, PorterDuff.Mode.SRC_IN)
-        col.addView(pb)
-        col.addView(TextView(this).apply {
-            text = "予報を取得しています"
-            textSize = 16f
-            setTextColor(sub)
-            setPadding(0, dp(16), 0, 0)
-            skyHaloSmall(this)
-        })
-        content.addView(col)
+        col.addView(pb, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val area = ForecastStore.savedCity(prefs)?.name
+        col.addView(centeredLine(
+            if (slow) "少し時間がかかっています" else "予報を取得しています",
+            16f, sub
+        ).apply { setPadding(0, dp(16), 0, 0) })
+        if (area != null) {
+            col.addView(centeredLine("${area}の予報です", 14f, ink).apply {
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        if (slow) {
+            col.addView(centeredLine(
+                "電波が弱いことがあります。もう一度試せます。",
+                14f, sub
+            ).apply { setPadding(0, dp(8), 0, dp(16)) })
+            col.addView(primaryButton("もう一度試す") { loadWeather(force = true) })
+        }
+        content.addView(col, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER
+        ))
     }
 
     private fun primaryButton(label: String, onClick: () -> Unit): Button =
@@ -1719,6 +1817,10 @@ class MainActivity : Activity() {
                 b.label.setTypeface(null, Typeface.NORMAL)
                 b.icon.iconColor = sub
             }
+        }
+        if (ForecastStore.savedCity(prefs) == null && idx != 2) {
+            showAreaPicker(firstRun = true)
+            return
         }
         val f = forecast
         when {
@@ -2190,6 +2292,32 @@ class MainActivity : Activity() {
         else -> "昨夜から"
     }
 
+    /**
+     * At a large font the full 「今日 11/25（水）」 wraps in the middle of
+     * the weekday, like 「今日 11/25 /（水）」. Keep the full label when it
+     * fits one line; otherwise drop the weekday, and if that is still too
+     * wide keep only the day word. The spoken label stays the day word.
+     */
+    private fun fittedChosenDate(word: String, date: LocalDate, full: String): String {
+        val short = "$word ${date.monthValue}/${date.dayOfMonth}"
+        val paint = Paint().apply {
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = 14f * resources.displayMetrics.scaledDensity
+        }
+        val cityPaint = Paint().apply { textSize = 14f * resources.displayMetrics.scaledDensity }
+        val cityW = cityPaint.measureText("${city().name} ▾") + dp(28)
+        val beside = fontScale() < 1.5f
+        val remaining = resources.displayMetrics.widthPixels - dp(40) - (if (beside) cityW + dp(14) else 0f)
+        val slot = if (beside) remaining * 2f / 3f - dp(20) else remaining - dp(16)
+        val single = full.replace("\n", " ")
+        return when {
+            slot <= 0f -> word
+            paint.measureText(single) <= slot -> single
+            paint.measureText(short) <= slot -> short
+            else -> word
+        }
+    }
+
     private fun forecastHeader(days: ForecastDates): LinearLayout {
         val largeType = fontScale() >= 1.5f
         val bar = LinearLayout(this).apply {
@@ -2205,7 +2333,7 @@ class MainActivity : Activity() {
             background = chipGhostBg()
             contentDescription = "地点を変更、${city().name}"
             isFocusable = true
-            setOnClickListener { showScreen(2) }
+            setOnClickListener { openAreaPicker() }
         }
         cityButton.setPadding(dp(14), 0, dp(14), 0)
         bar.addView(cityButton)
@@ -2232,12 +2360,15 @@ class MainActivity : Activity() {
                 val time = if (date == days.active) "${hours.end}時帰宅" else "${hours.start}時出発"
                 "今日 ${today.monthValue}/${today.dayOfMonth}${if (largeType) "\n" else " "}$time"
             } else "$word ${Rules.dateLabel(date.toString())}"
+            val fitted = if (chosen && fontScale() >= 1.3f) fittedChosenDate(word, date, dateLabel) else null
             val button = TextView(this).apply {
                 text = when {
+                    fitted != null -> fitted
                     chosen -> dateLabel
                     afterMidnight && date == days.next && largeType -> "次の\n外出"
                     else -> word
                 }
+                if (fontScale() >= 1.3f && !text.contains('\n')) maxLines = 1
                 textSize = 14f
                 setTextColor(if (chosen) onAccent(accent) else sub)
                 setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
@@ -3240,11 +3371,7 @@ class MainActivity : Activity() {
         // rain bars — as its own block, out of the hero card ----
         val rainCard = glassCard(12)
         cardTitle(rainCard, IconKind.CLOUD_RAIN, "体感温度と降水")
-        rainCard.addView(TextView(this).apply {
-            text = series.legend(largeType = fontScale() >= 1.3f)
-            textSize = 13f; setTextColor(sub)
-            setPadding(0, dp(10), 0, dp(4))
-        })
+        rainCard.addView(chartLegend(series))
         val chart = TempChartView(
             this, series, nowHour,
             lineColor = ink,
@@ -3420,16 +3547,16 @@ class MainActivity : Activity() {
 
         fun legend(largeType: Boolean = false): String = buildString {
             val separator = if (largeType) "\n" else "　"
-            append(if (warmest == null) "体感温度は全時間未取得" else "線＝体感温度（℃）")
+            append(if (warmest == null) "体感温度は、どの時間もありません" else "線は体感温度")
             append('\n')
             if (peakRain == null) {
-                append("×＝降水データ未取得（全時間）")
+                append("雨のデータは、どの時間もありません")
             } else {
-                append(if (probability) "棒＝降水確率（%）" else "棒＝雨量（mm）")
-                if (rain.containsValue(0.0)) append("${separator}─＝${rainText(0.0)}")
+                append(if (probability) "棒は雨の確率" else "棒は雨の量")
+                if (rain.containsValue(0.0)) append("${separator}点線は雨なし")
                 val missing = rain.filterValues { it == null }.keys
                 if (missing.isNotEmpty()) {
-                    append("${separator}×＝未取得")
+                    append("${separator}×はデータがない時間")
                     if ((largeType || rain.size > 6) && missing.size <= 2) {
                         append(missing.joinToString("・", "（", "）", transform = ::forecastHour))
                     }
@@ -3799,8 +3926,9 @@ class MainActivity : Activity() {
         val oldA11y = previous?.let(::accessibilityFocus)?.tag as? String
         val col = column()
         // No screen title (v0.1.7): the selected tab below already says 設定.
-        col.addView(settingsSectionCard("地点", IconKind.PIN, topMarginDp = 0) {
-            addView(cityChips())
+        val areaName = ForecastStore.savedCity(prefs)?.name ?: "未選択"
+        col.addView(settingsActionRow(IconKind.PIN, "地点", areaName, tag = "地点") {
+            openAreaPicker()
         })
 
         val hours = prefs.outingHours()
@@ -3826,10 +3954,11 @@ class MainActivity : Activity() {
         })
 
         val sensValues = listOf(0, 1, 2)
-        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感＝早めに／弱い＝大きな下がりだけ") {
+        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "気圧の変化を、どのくらい知らせるか") {
             addView(segmentedControl(
-                listOf("弱い", "ふつう", "敏感"),
-                sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
+                listOf("大きな変化だけ", "ふつう", "小さな変化も"),
+                sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度",
+                stacked = true
             ) { i ->
                 prefs.edit().putInt("sens", sensValues[i]).apply()
                 TenkiWidgetProvider.requestUpdate(this@MainActivity)
@@ -3975,7 +4104,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.54（プロトタイプ）"
+            text = "天気のこたえ v0.1.55（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
@@ -4232,6 +4361,7 @@ class MainActivity : Activity() {
         labels: List<String>,
         selected: Int,
         group: String? = null,
+        stacked: Boolean = false,
         onSelect: (Int) -> Unit
     ): LinearLayout {
         val containerColors = if (isDark) {
@@ -4240,7 +4370,7 @@ class MainActivity : Activity() {
             intArrayOf(rgb(0xD9, 0xE5, 0xF3), rgb(0xC7, 0xD8, 0xEE))
         }
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, containerColors).apply {
                 cornerRadius = dp(24).toFloat()
@@ -4271,60 +4401,219 @@ class MainActivity : Activity() {
                     onSelect(i)
                 }
             }
-            bar.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val lp = if (stacked) {
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { if (i > 0) topMargin = dp(4) }
+            } else {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            bar.addView(tv, lp)
         }
         return bar
     }
 
-    /** 地点 chips (v0.1.8): 4 per row; selected = solid accent pill, others = outlined quiet pills. */
-    private fun cityChips(): LinearLayout {
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        Cities.list.chunked(if (fontScale() >= 1.3f) 2 else 4).forEachIndexed { rowIdx, rowCities ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            rowCities.forEachIndexed { ci, c ->
-                val selected = city().name == c.name
-                val chip = TextView(this).apply {
-                    text = c.name
-                    textSize = 16f
-                    gravity = Gravity.CENTER
-                    contentDescription = c.name
-                    tag = "地点/${c.name}"
-                    isSelected = selected
-                    isClickable = true
-                    isFocusable = true
-                    minHeight = dp(48)
-                    if (selected) {
-                        background = solidBgStates(accent, 24)
-                        setTextColor(onAccent(accent))
-                        setTypeface(null, Typeface.BOLD)
-                    } else {
-                        background = chipGhostBg()
-                        setTextColor(ink)
-                        setTypeface(null, Typeface.NORMAL)
-                    }
-                    setOnClickListener {
-                        settingChanged("地点/${c.name}", "地点を${c.name}に変更しました")
-                        prefs.edit().putString("city", c.name).apply()
-                        TenkiWidgetProvider.requestUpdate(this@MainActivity)
-                        if (WidgetRefreshWorker.installed(this@MainActivity)) {
-                            WidgetRefreshWorker.refresh(this@MainActivity, replace = true)
-                        }
-                        // A city change supersedes any in-flight load
-                        // (its connections are disconnected, FETCH_REVIEW #2).
-                        loadWeather(force = true)
-                    }
-                }
-                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                if (ci > 0) lp.leftMargin = dp(8)
-                row.addView(chip, lp)
-            }
-            val rlp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            if (rowIdx > 0) rlp.topMargin = dp(8)
-            wrap.addView(row, rlp)
+    /** Opens the area list over the current tab. Back returns when an area is already saved. */
+    private fun openAreaPicker() {
+        subScreen = SubScreen.AREA
+        updateBackCallback()
+        showAreaPicker(firstRun = ForecastStore.savedCity(prefs) == null)
+    }
+
+    private fun commitArea(chosen: City) {
+        settingChanged("地点/${chosen.name}", "地点を${chosen.name}に変更しました")
+        prefs.edit().putString("city", chosen.name).apply()
+        TenkiWidgetProvider.requestUpdate(this)
+        if (WidgetRefreshWorker.installed(this)) {
+            WidgetRefreshWorker.refresh(this, replace = true)
         }
-        return wrap
+        subScreen = SubScreen.NONE
+        updateBackCallback()
+        currentTab = 0
+        loadWeather(force = true)
+    }
+
+    private fun showAreaPicker(firstRun: Boolean) {
+        val selected = ForecastStore.savedCity(prefs)?.name
+        val col = column()
+        fun line(value: String, size: Float, color: Int, bold: Boolean = false, top: Int = 0): TextView =
+            TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(color)
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                if (bold) setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(top), 0, 0)
+                skyHaloSmall(this)
+            }
+        if (firstRun) {
+            col.addView(line("天気のこたえ", 22f, ink, bold = true))
+            col.addView(line("数字ではなく、きょうの答えを伝えます。", 16f, ink, top = 12))
+            col.addView(line("まずは、住んでいるところを\n選んでください。", 16f, ink, bold = true, top = 16))
+            col.addView(line("位置情報は使いません。\n選んだ街の予報を、インターネットで取ります。", 13f, sub, top = 8))
+        } else {
+            col.addView(line("地域を変える", 22f, ink, bold = true))
+            col.addView(line(
+                if (selected == null) "住んでいるところを選んでください。" else "いまは${selected}です。",
+                16f, ink, top = 12
+            ))
+        }
+        val search = EditText(this).apply {
+            hint = "都市や県の名前"
+            tag = "area-search"
+            textSize = 16f
+            setTextColor(ink)
+            setHintTextColor(sub)
+            setSingleLine(true)
+            minHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassBg(16)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        col.addView(search, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
+        val listHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "area-list"
+        }
+        fun refill() {
+            listHost.removeAllViews()
+            val groups = Cities.grouped(search.text?.toString().orEmpty())
+            if (groups.isEmpty()) {
+                listHost.addView(line("その名前の街は見当たりません。県の名前でも探せます。", 14f, sub, top = 16))
+                return
+            }
+            for ((region, cities) in groups) {
+                listHost.addView(TextView(this).apply {
+                    text = region
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(ink)
+                    setPadding(dp(4), dp(16), 0, dp(4))
+                    skyHaloSmall(this)
+                })
+                for (c in cities) {
+                    val on = c.name == selected
+                    listHost.addView(TextView(this).apply {
+                        text = if (c.prefecture.isEmpty()) c.name else "${c.name}　${c.prefecture}"
+                        textSize = 16f
+                        gravity = Gravity.CENTER_VERTICAL
+                        tag = "地点/${c.name}"
+                        contentDescription = "${c.prefecture}の${c.name}"
+                        isClickable = true
+                        isFocusable = true
+                        isSelected = on
+                        minHeight = dp(48)
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                        if (on) {
+                            background = solidBgStates(accent, 16)
+                            setTextColor(onAccent(accent))
+                            setTypeface(null, Typeface.BOLD)
+                        } else {
+                            background = chipGhostBg()
+                            setTextColor(ink)
+                        }
+                        setOnClickListener { commitArea(c) }
+                    }, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) })
+                }
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { refill() }
+        })
+        col.addView(listHost)
+        refill()
+        content.removeAllViews()
+        content.addView(scrollOf(col).apply {
+            tag = "area-picker"
+            isFillViewport = true
+        })
+    }
+
+    /** A short picture plus a plain word, so the chart key can be read without the old 「線＝」 sentence. */
+    private fun chartLegend(series: DetailChartSeries): LinearLayout {
+        val stacked = fontScale() >= 1.3f
+        val box = LinearLayout(this).apply {
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(4))
+            contentDescription = series.legend(largeType = stacked)
+            isFocusable = true
+        }
+        fun item(kind: Int, label: String) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(28)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            row.addView(LegendMark(this, kind, if (kind == 0) ink else sub), LinearLayout.LayoutParams(dp(28), dp(14)))
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(sub)
+                setPadding(dp(6), 0, dp(12), 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+            box.addView(row, if (stacked) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            } else {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+        }
+        if (series.warmest == null) item(3, "体感温度はありません") else item(0, "体感温度")
+        if (series.peakRain == null) item(3, "雨のデータはありません") else {
+            item(1, if (series.probability) "雨の確率" else "雨の量")
+            if (series.rain.containsValue(0.0)) item(2, "雨なし")
+            if (series.rain.values.any { it == null }) item(3, "データなし")
+        }
+        return box
+    }
+
+    /** Line, bar, dashed line, or × — the chart key's pictures. */
+    private class LegendMark(context: Context, private val kind: Int, color: Int) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            strokeCap = Paint.Cap.ROUND
+            style = Paint.Style.STROKE
+        }
+        override fun onDraw(canvas: Canvas) {
+            val density = resources.displayMetrics.density
+            paint.strokeWidth = 2.4f * density
+            val y = height / 2f
+            val inset = 2f * density
+            when (kind) {
+                0 -> canvas.drawLine(inset, y, width - inset, y, paint)
+                1 -> {
+                    paint.style = Paint.Style.FILL
+                    val bar = 8f * density
+                    canvas.drawRoundRect(
+                        width * 0.32f, y - bar / 2f, width * 0.68f, y + bar / 2f,
+                        1.5f * density, 1.5f * density, paint
+                    )
+                    paint.style = Paint.Style.STROKE
+                }
+                2 -> {
+                    paint.pathEffect = DashPathEffect(floatArrayOf(3f * density, 3f * density), 0f)
+                    canvas.drawLine(inset, y, width - inset, y, paint)
+                    paint.pathEffect = null
+                }
+                else -> {
+                    val arm = 4.5f * density
+                    val cx = width / 2f
+                    canvas.drawLine(cx - arm, y - arm, cx + arm, y + arm, paint)
+                    canvas.drawLine(cx - arm, y + arm, cx + arm, y - arm, paint)
+                }
+            }
+        }
     }
 
     /** Quiet outlined pill for unselected city chips, with a pressed state. */

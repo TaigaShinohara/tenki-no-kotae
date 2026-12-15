@@ -39,20 +39,110 @@ data class Forecast(val days: List<DayForecast>) {
     fun day(date: String): DayForecast? = days.firstOrNull { it.date == date }
 }
 
-data class City(val name: String, val lat: Double, val lon: Double)
+data class City(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val prefecture: String = "",
+    val region: String = ""
+)
 
+/**
+ * Prefectural capitals. The first eight keep their original names and
+ * coordinates so a saved city and its forecast cache still match.
+ * [list] order of those eight stays stable for callers that index it.
+ * The picker uses [grouped], which follows region then prefecture.
+ */
 object Cities {
-    val list = listOf(
-        City("大阪", 34.6937, 135.5023),
-        City("東京", 35.6762, 139.6503),
-        City("名古屋", 35.1815, 136.9066),
-        City("仙台", 38.2682, 140.8694),
-        City("札幌", 43.0618, 141.3545),
-        City("福岡", 33.5904, 130.4017),
-        City("広島", 34.3853, 132.4553),
-        City("那覇", 26.2124, 127.6809)
+    val regions = listOf("北海道", "東北", "関東", "中部", "近畿", "中国", "四国", "九州・沖縄")
+
+    private val prefectureOrder = listOf(
+        "北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
+        "茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県",
+        "新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県", "静岡県", "愛知県", "三重県",
+        "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県",
+        "鳥取県", "島根県", "岡山県", "広島県", "山口県",
+        "徳島県", "香川県", "愛媛県", "高知県",
+        "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県"
     )
-    fun byName(name: String): City = list.firstOrNull { it.name == name } ?: list[0]
+
+    val list = listOf(
+        City("大阪", 34.6937, 135.5023, "大阪府", "近畿"),
+        City("東京", 35.6762, 139.6503, "東京都", "関東"),
+        City("名古屋", 35.1815, 136.9066, "愛知県", "中部"),
+        City("仙台", 38.2682, 140.8694, "宮城県", "東北"),
+        City("札幌", 43.0618, 141.3545, "北海道", "北海道"),
+        City("福岡", 33.5904, 130.4017, "福岡県", "九州・沖縄"),
+        City("広島", 34.3853, 132.4553, "広島県", "中国"),
+        City("那覇", 26.2124, 127.6809, "沖縄県", "九州・沖縄"),
+        City("青森", 40.8246, 140.7406, "青森県", "東北"),
+        City("盛岡", 39.7021, 141.1545, "岩手県", "東北"),
+        City("秋田", 39.7186, 140.1024, "秋田県", "東北"),
+        City("山形", 38.2404, 140.3633, "山形県", "東北"),
+        City("福島", 37.7608, 140.4747, "福島県", "東北"),
+        City("水戸", 36.3418, 140.4468, "茨城県", "関東"),
+        City("宇都宮", 36.5551, 139.8828, "栃木県", "関東"),
+        City("前橋", 36.3895, 139.0634, "群馬県", "関東"),
+        City("さいたま", 35.8617, 139.6455, "埼玉県", "関東"),
+        City("千葉", 35.6074, 140.1065, "千葉県", "関東"),
+        City("横浜", 35.4478, 139.6425, "神奈川県", "関東"),
+        City("新潟", 37.9161, 139.0364, "新潟県", "中部"),
+        City("富山", 36.6959, 137.2137, "富山県", "中部"),
+        City("金沢", 36.5613, 136.6562, "石川県", "中部"),
+        City("福井", 36.0652, 136.2219, "福井県", "中部"),
+        City("甲府", 35.6642, 138.5684, "山梨県", "中部"),
+        City("長野", 36.6513, 138.1810, "長野県", "中部"),
+        City("岐阜", 35.3912, 136.7223, "岐阜県", "中部"),
+        City("静岡", 34.9769, 138.3831, "静岡県", "中部"),
+        City("津", 34.7303, 136.5086, "三重県", "中部"),
+        City("大津", 35.0045, 135.8686, "滋賀県", "近畿"),
+        City("京都", 35.0116, 135.7681, "京都府", "近畿"),
+        City("神戸", 34.6901, 135.1956, "兵庫県", "近畿"),
+        City("奈良", 34.6851, 135.8048, "奈良県", "近畿"),
+        City("和歌山", 34.2260, 135.1675, "和歌山県", "近畿"),
+        City("鳥取", 35.5014, 134.2351, "鳥取県", "中国"),
+        City("松江", 35.4723, 133.0505, "島根県", "中国"),
+        City("岡山", 34.6618, 133.9344, "岡山県", "中国"),
+        City("山口", 34.1859, 131.4714, "山口県", "中国"),
+        City("徳島", 34.0658, 134.5593, "徳島県", "四国"),
+        City("高松", 34.3401, 134.0434, "香川県", "四国"),
+        City("松山", 33.8416, 132.7657, "愛媛県", "四国"),
+        City("高知", 33.5597, 133.5311, "高知県", "四国"),
+        City("佐賀", 33.2494, 130.2988, "佐賀県", "九州・沖縄"),
+        City("長崎", 32.7503, 129.8779, "長崎県", "九州・沖縄"),
+        City("熊本", 32.7898, 130.7417, "熊本県", "九州・沖縄"),
+        City("大分", 33.2382, 131.6126, "大分県", "九州・沖縄"),
+        City("宮崎", 31.9111, 131.4239, "宮崎県", "九州・沖縄"),
+        City("鹿児島", 31.5602, 130.5581, "鹿児島県", "九州・沖縄")
+    )
+
+    fun byName(name: String): City? = list.firstOrNull { it.name == name }
+
+    /**
+     * 「京都」 must find 京都府 and not 東京都. A short query matches the
+     * start of the prefecture name (with or without 都府県), not a
+     * coincidental substring in the middle.
+     */
+    private fun prefectureMatches(prefecture: String, query: String): Boolean {
+        if (prefecture.startsWith(query)) return true
+        val bare = prefecture.removeSuffix("県").removeSuffix("府").removeSuffix("都")
+        return bare != prefecture && (bare == query || bare.startsWith(query))
+    }
+
+    /** Region headers, each with the capitals that match [query] (city, prefecture, or region). */
+    fun grouped(query: String = ""): List<Pair<String, List<City>>> {
+        val q = query.trim()
+        val hits = if (q.isEmpty()) list else list.filter { city ->
+            city.name.contains(q) || city.region.contains(q) || prefectureMatches(city.prefecture, q)
+        }
+        return regions.mapNotNull { region ->
+            val cities = hits.filter { it.region == region }.sortedBy {
+                val index = prefectureOrder.indexOf(it.prefecture)
+                if (index < 0) prefectureOrder.size else index
+            }
+            if (cities.isEmpty()) null else region to cities
+        }
+    }
 }
 
 /** Identifies the app to data providers (MET Norway requires a UA with contact info). */

@@ -62,6 +62,7 @@ class DressSheetTest {
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         ScreenshotSupport.repinClock()
         val now = ScreenshotSupport.fixedNowMillis()
+        ForecastStore.preferences(app).edit().putString("city", "大阪").commit()
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY, json, now, now)
         saved.save(app)
         val activity = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get()

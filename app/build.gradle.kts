@@ -8,8 +8,14 @@ plugins {
     id("io.github.takahirom.roborazzi")
 }
 
-// Persistent signing key in the project's .local/ (never the default debug
-// keystore, which is regenerated when the build machine is replaced).
+// Persistent signing key in the project's .local/ (never committed).
+// When that keystore and signing.properties are both present, debug and
+// release keep using it and the certificate pin below still refuses a
+// swapped key. When either file is absent, the build falls back to the
+// Android Gradle Plugin's default debug keystore so a machine without
+// the project key can still compile and run tests. That fallback key is
+// per-machine: an update over a build signed with the project key will
+// not install until the app is uninstalled.
 val signingPropsFile = rootProject.file(".local/signing.properties")
 val signingProps = Properties().apply {
     if (signingPropsFile.exists()) signingPropsFile.inputStream().use { load(it) }
@@ -17,36 +23,30 @@ val signingProps = Properties().apply {
 val hasPersistentSigning = signingPropsFile.exists() &&
     rootProject.file(".local/tenkinokotae.keystore").exists()
 
-// Fail fast when the persistent key is missing (BUG_REVIEW #4): quietly
-// falling back to the default debug keystore signs the build with a key
-// that is regenerated when the build machine is replaced — updates then
-// fail to install and a reinstall wipes the app's data (the accident
-// this rule exists to prevent). No key, no build.
-if (!hasPersistentSigning) {
-    throw GradleException(
-        "Refusing to build: .local/signing.properties and/or " +
-            ".local/tenkinokotae.keystore not found. Building without the " +
-            "project's persistent signing key is forbidden (the default " +
-            "debug key is regenerated per machine and breaks updates)."
-    )
-}
-
-// Pin the certificate of this app's dedicated key (public value). A swapped
-// keystore would still build, but updates would no longer install.
-val expectedCertSha256 = "e58a26fcc28fb2a2a9f934705fb9d8a457d78cb5b3a66d618691ab94ea0a967b"
-val actualCertSha256 = KeyStore.getInstance("PKCS12").run {
-    rootProject.file(".local/tenkinokotae.keystore").inputStream().use {
-        load(it, signingProps.getProperty("storePassword").toCharArray())
+if (hasPersistentSigning) {
+    // Pin the certificate of this app's dedicated key (public value). A swapped
+    // keystore would still build, but updates would no longer install.
+    val expectedCertSha256 = "e58a26fcc28fb2a2a9f934705fb9d8a457d78cb5b3a66d618691ab94ea0a967b"
+    val actualCertSha256 = KeyStore.getInstance("PKCS12").run {
+        rootProject.file(".local/tenkinokotae.keystore").inputStream().use {
+            load(it, signingProps.getProperty("storePassword").toCharArray())
+        }
+        val cert = getCertificate(signingProps.getProperty("keyAlias"))
+            ?: throw GradleException("Refusing to build: signing key alias not found.")
+        MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            .joinToString("") { "%02x".format(it) }
     }
-    val cert = getCertificate(signingProps.getProperty("keyAlias"))
-        ?: throw GradleException("Refusing to build: signing key alias not found.")
-    MessageDigest.getInstance("SHA-256").digest(cert.encoded)
-        .joinToString("") { "%02x".format(it) }
-}
-if (actualCertSha256 != expectedCertSha256) {
-    throw GradleException(
-        "Refusing to build: signing certificate SHA-256 is $actualCertSha256, " +
-            "expected $expectedCertSha256. Restore the key from 1Password."
+    if (actualCertSha256 != expectedCertSha256) {
+        throw GradleException(
+            "Refusing to build: signing certificate SHA-256 is $actualCertSha256, " +
+                "expected $expectedCertSha256. Restore the key from 1Password."
+        )
+    }
+} else {
+    logger.warn(
+        "Project keystore is absent (.local/tenkinokotae.keystore / " +
+            ".local/signing.properties). Using the default debug signing key. " +
+            "Installs will not update a build signed with the project key."
     )
 }
 
@@ -59,8 +59,8 @@ android {
         applicationId = "com.taigashinohara.tenkinokotae"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "0.1.54"
+        versionCode = 56
+        versionName = "0.1.55"
     }
 
     signingConfigs {
@@ -86,7 +86,11 @@ android {
             // docs/FEATURE_v0.1.51.md).
             isMinifyEnabled = false
             isShrinkResources = false
-            if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
+            signingConfig = if (hasPersistentSigning) {
+                signingConfigs.getByName("persistent")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     testOptions {

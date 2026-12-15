@@ -306,7 +306,7 @@ object ScreenshotSupport {
         }
     }
 
-    /** Seeds the cache MainActivity.loadWeather reads first (city 大阪）. */
+    /** Seeds the cache MainActivity.loadWeather reads first (saved city 大阪). */
     fun seedSunnyCache(context: Context) = seedCache(context, sunnyCacheJson())
 
     fun seedCloudyCache(context: Context) = seedCache(context, cloudyCacheJson())
@@ -319,12 +319,13 @@ object ScreenshotSupport {
 
     fun seedLongestCache(context: Context) = seedCache(context, longestCacheJson())
 
-    private fun seedCache(context: Context, json: String) {
+    fun seedCache(context: Context, json: String, cityName: String = "大阪") {
         val prefs = context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
         prefs.edit()
-            .putString("cache_大阪", json)
+            .putString("city", cityName)
+            .putString("cache_$cityName", json)
             // Use a fixed acquisition time so the visible timestamp can be compared pixel for pixel.
-            .putLong("cache_at_大阪", fixedNowMillis() - 60_000)
+            .putLong("cache_at_$cityName", fixedNowMillis() - 60_000)
             .commit()
     }
 

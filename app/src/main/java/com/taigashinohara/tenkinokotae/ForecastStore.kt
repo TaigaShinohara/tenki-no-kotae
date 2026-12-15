@@ -78,8 +78,20 @@ internal object ForecastStore {
     fun preferences(context: Context): SharedPreferences =
         context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
 
+    /**
+     * The area the user actually chose. Missing or unknown names stay
+     * unset so a first launch does not silently use 大阪. A name that
+     * was saved before this list grew (the original eight capitals)
+     * still resolves, and the forecast cache key stays that name.
+     */
+    fun savedCity(prefs: SharedPreferences): City? {
+        if (!prefs.contains("city")) return null
+        val name = prefs.getString("city", null) ?: return null
+        return Cities.byName(name)
+    }
+
     fun city(prefs: SharedPreferences): City =
-        Cities.byName(prefs.getString("city", "大阪") ?: "大阪")
+        savedCity(prefs) ?: error("地域がまだ選ばれていません")
 
     fun valid(fetchedAt: Long, now: Long): Boolean =
         fetchedAt > 0 && now - fetchedAt in 0 until EXPIRY_MS

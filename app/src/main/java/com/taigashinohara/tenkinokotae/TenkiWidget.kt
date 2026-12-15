@@ -50,7 +50,7 @@ object WidgetSnapshot {
 
     internal fun load(ctx: Context, now: Long): Data? {
         val prefs = ForecastStore.preferences(ctx)
-        val city = ForecastStore.city(prefs)
+        val city = ForecastStore.savedCity(prefs) ?: return null
         val target = ForecastTarget.widget(prefs, now)
         val stored = ForecastStore.latest(prefs, city, now, target) ?: return null
         val local = Instant.ofEpochMilli(now).atZone(tokyo)
@@ -212,10 +212,17 @@ class TenkiWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_tenki)
             if (data == null) {
                 val prefs = ForecastStore.preferences(context)
+                val area = ForecastStore.savedCity(prefs)
                 val date = prefs.outingHours().activeDate(local.toLocalDate(), local.toLocalTime())
-                views.setTextViewText(R.id.widget_city, "${ForecastStore.city(prefs).name}　${outingLabel(date, local.toLocalDate())}")
+                views.setTextViewText(
+                    R.id.widget_city,
+                    if (area == null) "地点を選んでください" else "${area.name}　${outingLabel(date, local.toLocalDate())}"
+                )
                 views.setViewVisibility(R.id.widget_headline, View.VISIBLE)
-                views.setTextViewText(R.id.widget_headline, "外出の予報を取得できていません")
+                views.setTextViewText(
+                    R.id.widget_headline,
+                    if (area == null) "アプリで地域を選ぶと、予報が出ます" else "外出の予報を取得できていません"
+                )
                 views.setTextViewText(R.id.widget_answers, "タップして天気を確認")
                 views.setTextViewText(R.id.widget_updated, "")
                 views.setTextColor(R.id.widget_headline, WIDGET_INK)

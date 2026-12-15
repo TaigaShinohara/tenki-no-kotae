@@ -65,6 +65,7 @@ class MainActivityPersonFitTest {
             RuntimeEnvironment.setFontScale(scale)
             ScreenshotSupport.repinClock()
             RuntimeEnvironment.getApplication().getSharedPreferences("tenki_prefs", 0).edit().clear()
+                .putString("city", "大阪")
                 .putString("cache_大阪", body)
                 .putLong("cache_at_大阪", ScreenshotSupport.fixedNowMillis() - 60_000)
                 .commit()

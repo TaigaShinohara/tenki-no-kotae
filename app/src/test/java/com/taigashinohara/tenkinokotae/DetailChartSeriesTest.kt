@@ -19,9 +19,9 @@ class DetailChartSeriesTest {
         ))
         assertEquals(listOf(0.0, null, 85.0), chart.rain.values.toList())
         assertEquals(listOf(20), chart.temperatureRuns.flatten().map { it.hour })
-        assertTrue(chart.legend().contains("─＝0%"))
-        assertTrue(chart.legend().contains("×＝未取得"))
-        assertTrue(chart.legend(largeType = true).contains("\n─＝0%\n×＝未取得（21時）"))
+        assertTrue(chart.legend().contains("点線は雨なし"))
+        assertTrue(chart.legend().contains("×はデータがない時間"))
+        assertTrue(chart.legend(largeType = true).contains("\n点線は雨なし\n×はデータがない時間（21時）"))
         assertTrue(chart.description.contains("20時は0%、21時は未取得、22時は85%"))
     }
 
@@ -42,7 +42,7 @@ class DetailChartSeriesTest {
         ))
         assertFalse(chart.probability)
         assertEquals(listOf(0.0, 0.02, 3.5, null), chart.rain.values.toList())
-        assertTrue(chart.legend().contains("棒＝雨量（mm）"))
+        assertTrue(chart.legend().contains("棒は雨の量"))
         assertTrue(chart.description.contains("8時は0 mm、9時は0.1 mm未満、10時は3.5 mm、11時は未取得"))
         assertTrue(chart.description.contains("体感温度は全時間未取得"))
     }
@@ -50,7 +50,7 @@ class DetailChartSeriesTest {
     @Test fun entirelyUnknownAndSingleSlotAreExplicit() {
         val none = MainActivity.DetailChartSeries(1..1, emptyList())
         assertNull(none.peakRain)
-        assertTrue(none.legend().contains("降水データ未取得（全時間）"))
+        assertTrue(none.legend().contains("雨のデータは、どの時間もありません"))
         assertFalse(none.legend().contains("mm"))
         val measured = MainActivity.DetailChartSeries(24..24, listOf(entry(24, probability = 0)))
         assertTrue(measured.description.contains("翌0時は0%"))
