@@ -251,6 +251,7 @@ class DressUpTest {
         MainActivity.nowMillis = { now }
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         // 画面が始める実通信の結果で上書きされないよう、依頼時刻を1ms先にする。傘も帽子もない曇りの日。
+        ForecastStore.preferences(app).edit().putString("city", "大阪").commit()
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY,
             ScreenshotSupport.onDate(ScreenshotSupport.cloudyCacheJson(), today), now + 1, now)
         val manager = AppWidgetManager.getInstance(app)

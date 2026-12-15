@@ -92,6 +92,7 @@ class MainActivityForecastDatesTest {
         hourly.getJSONArray("precipitation").put(wet, 2.0)
         app.getSharedPreferences("tenki_prefs", 0).edit()
             .putBoolean("skymotion", false)
+            .putString("city", "大阪")
             .putString("cache_大阪", forecast.toString()).putLong("cache_at_大阪", start - 60_000).apply()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -179,10 +180,12 @@ class MainActivityForecastDatesTest {
         assertTrue(header.isFocused)
     }
 
-    @Test fun cityHeaderOpensSettingsAndKeepsSelectedControlInView() {
+    @Test fun cityHeaderOpensTheAreaPickerAndSettingsKeepsSelectedControlInView() {
         val activity = launch()
         val decor = activity.window.decorView
         tap(decor, "地点を変更、大阪")
+        assertNotNull(decor.findViewWithTag<View>("area-picker"))
+        tap(decor, "設定")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "設定")!!.isSelected)
         val scroller = decor.findViewWithTag<ScrollView>("settings-scroll")
         val button = decor.findViewWithTag<View>("空の動き/オフ")

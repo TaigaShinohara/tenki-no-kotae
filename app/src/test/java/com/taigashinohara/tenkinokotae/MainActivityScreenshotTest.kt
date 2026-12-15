@@ -22,8 +22,8 @@ import org.robolectric.annotation.GraphicsMode
  *
  * Coverage: the first screen after launch (home, from a seeded cache),
  * the detail and settings tabs, and the 見た目テスト screen that hosts
- * the 「今日の人」 figure. This app has no onboarding flow, so the
- * launch home screen is the entry screen.
+ * the 「今日の人」 figure. A first launch with no saved city is covered
+ * by AreaPickerTest; these shots are the returning-user screens.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

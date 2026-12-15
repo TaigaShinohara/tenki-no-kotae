@@ -80,6 +80,7 @@ class MainActivityDetailForecastTest {
             app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f
         )
         app.getSharedPreferences("tenki_prefs", 0).edit()
+            .putString("city", "大阪")
             .putString("cache_大阪", weekJson())
             .putLong("cache_at_大阪", ScreenshotSupport.fixedNowMillis() - 60_000)
             .apply()

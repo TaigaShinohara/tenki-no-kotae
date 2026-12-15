@@ -18,6 +18,7 @@ class WidgetForecastTest {
         androidx.startup.AppInitializer.getInstance(app)
             .initializeComponent(androidx.work.WorkManagerInitializer::class.java)
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        prefs.edit().putString("city", "大阪").commit()
     }
 
     private val app: Context get() = RuntimeEnvironment.getApplication()
@@ -26,6 +27,20 @@ class WidgetForecastTest {
     private val date = ScreenshotSupport.today()
     private fun at(date: LocalDate, time: String) =
         date.atTime(LocalTime.parse(time)).atZone(WidgetSnapshot.tokyo).toInstant().toEpochMilli()
+
+    @Test fun widgetWithoutASavedCityAsksThePersonToChoose() {
+        prefs.edit().remove("city").commit()
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        TenkiWidgetProvider.requestUpdate(app)
+        val root = host.getViewFor(id)
+        assertEquals("地点を選んでください", root.findViewById<android.widget.TextView>(R.id.widget_city).text)
+        assertEquals(
+            "アプリで地域を選ぶと、予報が出ます",
+            root.findViewById<android.widget.TextView>(R.id.widget_headline).text
+        )
+    }
 
     @Test fun widgetChangesDayUsingStoredForecastAndKeepsAcquisitionTime() {
         val fetchedAt = at(date, "19:30")
