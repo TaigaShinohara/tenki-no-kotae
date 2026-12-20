@@ -275,6 +275,28 @@ class WidgetForecastTest {
         assertTrue(infos().all { it.state.isFinished })
     }
 
+    @Test fun calendarWidgetPreview() {
+        val now = ScreenshotSupport.fixedNowMillis()
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.sunnyCacheJson(), now, now)
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 156)
+        })
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val view = host.getViewFor(id)
+        fun exact(px: Int) = android.view.View.MeasureSpec.makeMeasureSpec(px, android.view.View.MeasureSpec.EXACTLY)
+        view.measure(exact(600), exact(312))
+        view.layout(0, 0, 600, 312)
+        val bitmap = ScreenshotSupport.drawToBitmap(view)
+        ScreenshotSupport.assertNotBlank(bitmap, "widget_preview")
+        val out = java.io.File("build/outputs/roborazzi/widget_preview.png")
+        out.parentFile!!.mkdirs()
+        out.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test fun smallestWidgetShowsTheEndOfAllThreeAnswerLines() {
         val now = ScreenshotSupport.fixedNowMillis()
         val body = ScreenshotSupport.longestCacheJson()

@@ -329,28 +329,7 @@ class MainActivity : Activity() {
 
     // ---------- design tokens (ART_DIRECTION.md) ----------
 
-    // ---------- 空のシーン (v0.1.41) ----------
-    //
-    // The scene — light sky + navy text, or dark sky + pale text —
-    // is decided by the sky itself, never by the device's dark-mode
-    // setting (the user's decision, docs/FEATURE_v0.1.41.md: on a
-    // dark-mode phone the uiMode binding painted midnight at 14:29).
-    // sceneDark is a continuous 0..1: 1 - smoothstep over dayness,
-    // so the crossing occupies the middle of the dawn / dusk ramp
-    // (dayness 0.55 -> 0.10) and the endpoints are exactly the two
-    // shipped scenes. The sky (stops, glow, SkyView's particles)
-    // blends by it continuously. The UI tokens below cannot blend
-    // — a mid-blend text color fails the 4.5 gate against the
-    // mid-blend sky on both sides (measured, FEATURE_v0.1.41) — so
-    // they follow the scene side, [isDark], which flips once deep
-    // in the crossing (sceneDark 0.90), at a point the re-scan
-    // verifies for every pair: the small-text halo and the glass's
-    // transition thickening hold the light side up until then, and
-    // by then the blended sky is dark enough for the dark side.
-    // Sunrise / sunset are the ones applyBackground last used
-    // (defaults before the first forecast, the same defaults
-    // applyBackground itself falls back to).
-
+    // Keep the daylight rule for both the paper and the forecast disc, independent of uiMode.
     private var sceneSunriseMin = 360
     private var sceneSunsetMin = 1080
 
@@ -365,27 +344,11 @@ class MainActivity : Activity() {
     private val isDark: Boolean
         get() = sceneDarkNow >= 0.90f
 
-    // v0.1.37 (concept A): the text colors join the sky world —
-    // deep sky navy on the light sky, pale sky white on the night
-    // sky. Both were re-scanned against every sky stop and glass
-    // ground (docs/FEATURE_v0.1.37.md); sub's weakest ground is the
-    // light sky at night (4.58:1), ink's is 5.82:1.
     private val ink: Int get() = if (isDark) rgb(0xED, 0xF3, 0xFB) else rgb(0x1E, 0x2C, 0x5F)
     private val sub: Int get() = if (isDark) rgb(0xC9, 0xD9, 0xEC) else rgb(0x2E, 0x3C, 0x72)
-    private val paper: Int get() = if (isDark) rgb(0x12, 0x15, 0x1A) else rgb(0xFB, 0xF8, 0xF3)
-
-    /**
-     * そらアクセント (v0.1.37): the one solid color of the concept-A
-     * world — deep sky navy in light mode, pale sky blue in dark.
-     * It fills the selected tab / segment / chip and the primary
-     * button (the skill's 役割色ベタ slots) and leads the answer
-     * cards' icons. The day's color （その日の色） retired from
-     * these roles with the redesign — the mock's world is navy on
-     * sky throughout — and survives only as the widget headline's
-     * color (the widget’s accentDark).
-     */
-    private val accent: Int
-        get() = if (isDark) rgb(0xA9, 0xC8, 0xF5) else rgb(0x1E, 0x2C, 0x5F)
+    private val paper: Int get() = if (isDark) Himekuri.NIGHT else Himekuri.PAPER
+    private val accent: Int get() = if (isDark) Himekuri.PAPER else ink
+    private val vermilion: Int get() = if (isDark) 0xFFFFAC92.toInt() else Himekuri.SEAL
 
     /** Fixed sky blue for the Detail chart's area fill (was the day's tint). */
     private val skyTint: Int get() = rgb(0x7F, 0xA8, 0xE0)
@@ -414,286 +377,38 @@ class MainActivity : Activity() {
     private fun withAlpha(c: Int, alpha: Int): Int =
         Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
 
-    /**
-     * The reading glass's tint (v0.1.42): white in the light scene,
-     * the dark sky's own mid navy #1B3350 in the dark scene. This is
-     * the ONLY scene difference the glass material has — see
-     * [glassBg]. (The dark tint is the sky palette's mid stop, so
-     * the night glass reads as the same sky, condensed into a pane.)
-     */
-    private val glassTint: Int
-        get() = if (isDark) rgb(0x1B, 0x33, 0x50) else Color.WHITE
-
-    /**
-     * The glass's crossing thickening (v0.1.41 introduced it on the
-     * light side; v0.1.42 makes it a property of the one material,
-     * shared by both tints): while the scene crosses toward the
-     * token flip the fill alpha rises x1.32 at the flip point
-     * (sceneDark 0.90) and relaxes back to x1 at full night, so the
-     * effective ground stays on the passing side of the gate on
-     * both sides of the flip. At both endpoints (day / night) the
-     * factor is exactly 1 — the shipped day and night materials are
-     * the same profile with no thickening. The v0.1.42 re-scan
-     * models this curve (docs/FEATURE_v0.1.42.md).
-     */
-    private fun glassThicken(): Float {
-        val sd = sceneDarkNow
-        return 1f + 0.32f * smoothstepF(0.45f, 0.90f, sd) *
-            (1f - smoothstepF(0.90f, 1.00f, sd))
-    }
-
-    /**
-     * 読み物ガラス — ONE material for both scenes (v0.1.42).
-     *
-     * History: v0.1.37 shipped the Simple Glass skill's reading
-     * glass verbatim per side (light: white 62% -> 54%; dark: white
-     * 19% -> 13%; specular ring 75% -> 15% light, 38% -> 6% dark).
-     * On the real device the user reported that the buttons and
-     * cards felt like a different MATERIAL at night, not just a
-     * different color — with white at 19% -> 13% the night pane
-     * barely covers the sky (rain, stars and the figure show
-     * through; the ring nearly vanishes), while the day pane is a
-     * solid frosted panel. The user's ruling: 「色が変わるのはいい
-     * けど、質感とかは揃えて」 — color may change with the scene;
-     * the material may not.
-     *
-     * So the material is now defined once: fill = the scene tint
-     * (see [glassTint]) at alpha 158 -> 138 (62% -> 54%, the
-     * skill's light profile) on BOTH sides, under the same specular
-     * ring on both sides (1dp white gradient edge, 75% -> 15% —
-     * specular is reflected light, so it stays white; only its
-     * strength is unified). Day glass is white frosted; night glass
-     * is the same pane dyed deep navy, covering the sky by the same
-     * fraction. This deliberately departs from the skill's dark
-     * reading-glass alpha (19% -> 13%): the ground for the
-     * departure is the user's instruction above, and the v0.1.6
-     * lesson does not apply — that failure was white at low alpha
-     * over a grey-tinted sky; here the night pane is a deep tint at
-     * full profile alpha over the fixed concept-A sky, re-scanned
-     * over every reachable state (docs/FEATURE_v0.1.42.md: weakest
-     * glass pair sub x glass 5.31 light / 8.32 dark).
-     *
-     * Built as two layers: the outer layer paints the edge
-     * gradient, the inner layer (inset 1dp) paints the glass fill,
-     * so only the 1dp ring stays visible. Plain Views have no
-     * backdrop blur, so the fill alone carries the separation,
-     * exactly as the skill prescribes.
-     */
-    private fun glassBg(radiusDp: Int = 24): Drawable {
-        val edgeColors = intArrayOf(argb(191, 255, 255, 255), argb(38, 255, 255, 255))
-        val edge = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, edgeColors).apply {
-            cornerRadius = dp(radiusDp).toFloat()
+    private fun rule(color: Int = ink, bottom: Boolean = false, weight: Int = 1): Drawable {
+        val line = GradientDrawable().apply {
+            setColor(color)
+            setSize(-1, dp(weight))
         }
-        val m = glassThicken()
-        val fillColors = intArrayOf(
-            withAlpha(glassTint, (158 * m).toInt().coerceAtMost(255)),
-            withAlpha(glassTint, (138 * m).toInt().coerceAtMost(255))
-        )
-        val fill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, fillColors).apply {
-            cornerRadius = dp((radiusDp - 1).coerceAtLeast(0)).toFloat()
-        }
-        return LayerDrawable(arrayOf(edge, fill)).apply {
-            val e = dp(1)
-            setLayerInset(1, e, e, e, e)
+        return LayerDrawable(arrayOf(line)).apply {
+            setLayerGravity(0, Gravity.FILL_HORIZONTAL or if (bottom) Gravity.BOTTOM else Gravity.TOP)
         }
     }
 
-    /**
-     * 役割色ベタのやんわりグラデーション (white +3% -> black -9%).
-     * v0.1.5: the skill's +8%/-4% window put white text at 4.20:1 on the
-     * top stop for the worst day band (寒い). The window is shifted down
-     * (same 12pt step) so even the top stop clears 4.5:1 (scan: 4.56).
-     * The contrast gate is the final judge per the skill; see
-     * ART_DIRECTION.md §3 (v0.1.5 追記).
-     */
-    private fun solidBg(accent: Int, radiusDp: Int): GradientDrawable =
-        GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(mix(accent, Color.WHITE, 0.03f), mix(accent, Color.BLACK, 0.09f))
-        ).apply { cornerRadius = dp(radiusDp).toFloat() }
-
-    /**
-     * Interactive 役割色ベタ with the states quality.md §3 requires:
-     * pressed = deeper gradient, focused = normal gradient + darker edge.
-     */
     private fun solidBgStates(accent: Int, radiusDp: Int): StateListDrawable {
-        val pressed = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(mix(accent, Color.WHITE, 0.02f), mix(accent, Color.BLACK, 0.10f))
-        ).apply { cornerRadius = dp(radiusDp).toFloat() }
-        val focused = solidBg(accent, radiusDp).apply {
-            setStroke(dp(2), mix(accent, Color.BLACK, 0.25f))
+        fun face(fill: Int) = GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
         }
-        val states = StateListDrawable()
-        states.addState(intArrayOf(android.R.attr.state_pressed), pressed)
-        states.addState(intArrayOf(android.R.attr.state_focused), focused)
-        states.addState(intArrayOf(), solidBg(accent, radiusDp))
-        return states
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), face(mix(accent, paper, 0.2f)))
+            addState(intArrayOf(android.R.attr.state_focused), face(accent).apply { setStroke(dp(2), vermilion) })
+            addState(intArrayOf(), face(accent))
+        }
     }
 
-    /** Transparent face for unselected tabs / rows, with a pressed state. */
     private fun ghostBg(radiusDp: Int): StateListDrawable {
-        // v0.1.42: the pressed veil is the glass tint at one alpha on
-        // both sides (was white 64 light / 31 dark) — a step of the
-        // same material, deepening the night pane and lightening the
-        // day pane toward its own tint, so text contrast only grows.
-        val pressedFill = withAlpha(glassTint, 64)
-        val pressed = GradientDrawable().apply {
-            setColor(pressedFill)
+        val highlight = GradientDrawable().apply {
+            setColor(withAlpha(ink, 32))
             cornerRadius = dp(radiusDp).toFloat()
         }
-        val empty = GradientDrawable().apply {
-            setColor(Color.TRANSPARENT)
-            cornerRadius = dp(radiusDp).toFloat()
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), highlight)
+            addState(intArrayOf(android.R.attr.state_focused), highlight)
+            addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
         }
-        val states = StateListDrawable()
-        states.addState(intArrayOf(android.R.attr.state_pressed), pressed)
-        states.addState(intArrayOf(), empty)
-        return states
-    }
-
-    // ---------- 生きている空 (v0.1.9) ----------
-    //
-    // The background is SkyView; here we only compute its State from
-    // the forecast model + the clock. Since v0.1.37 the gradient
-    // stops are the fixed concept-A sky palette (light: pale blue
-    // #8FB4E6 -> #C2DCF5 -> warm peach horizon #FDEBCB; dark: deep
-    // sky navy #132238 / #1B3350 / #243D59), pulled toward the phase
-    // colors exactly as before: warm (#FFC99A light / #8A5A38 dark)
-    // around sunrise and sunset, night slate (light) or day-bright
-    // (dark) by the dayness factor. Every coefficient below is a
-    // scanned constant — the grid (light/dark x day / dawn / night x
-    // sky and glass grounds) keeps ink / sub above their gates in
-    // every sky state (docs/FEATURE_v0.1.37.md). Do not retune
-    // without re-running the scan.
-    //
-    // v0.1.38: the palette also takes a weather cast — after the
-    // phase mixes, each stop is pulled toward the weather group's
-    // anchor by (per-stop ratio x shade), so a rainy sky sinks to
-    // grey-blue, a snowy sky whitens, a thunder sky deepens, while
-    // a clear sky keeps the exact v0.1.37 colors (shade 0). The
-    // anchors are deliberately luminance-safe: in light mode the
-    // wet anchors are desaturated rather than dark (an overcast
-    // daytime sky is bright grey), because the night top stop is
-    // the scanned weakest ground for sub (4.58:1) and any real
-    // darkening there breaks the 4.5 gate. Re-scanned for all
-    // 7 groups x phases (docs/FEATURE_v0.1.38.md): under a strict
-    // 5-minute sampling of the reachable (dayness, warm) states,
-    // no group falls below the clear-sky baseline on any pair.
-    // Do not retune without re-running that scan.
-    //
-    // v0.1.41: the two palettes above are now the two endpoints of
-    // one scene (see the 空のシーン section at the design tokens):
-    // skyStops blends them by sceneDark with the lower stops
-    // running ahead, and skyGlow blends likewise. The per-scene
-    // formulas and constants are unchanged — do not retune them
-    // without re-running the v0.1.41 scan (docs/FEATURE_v0.1.41.md).
-
-    private val warmSkyLight: Int = rgb(0xFF, 0xC9, 0x9A)
-    private val warmSkyDark: Int = rgb(0x8A, 0x5A, 0x38)
-    private val nightSlate: Int = rgb(0x8E, 0xA6, 0xBE)
-    private val dayBright: Int = rgb(0x35, 0x52, 0x6B)
-
-    /** One weather group's palette cast: an anchor + per-stop pull. */
-    private data class SkyCast(val anchor: Int, val rTop: Float, val rMid: Float, val rBot: Float)
-
-    private fun skyCast(group: SkyGroup, dark: Boolean): SkyCast? {
-        return if (dark) when (group) {
-            SkyGroup.CLEAR -> null
-            SkyGroup.PARTLY -> SkyCast(rgb(0x0F, 0x1B, 0x2A), 0.20f, 0.18f, 0.16f)
-            SkyGroup.CLOUDY -> SkyCast(rgb(0x0E, 0x19, 0x26), 0.32f, 0.30f, 0.27f)
-            SkyGroup.RAIN -> SkyCast(rgb(0x0B, 0x14, 0x1F), 0.46f, 0.43f, 0.40f)
-            SkyGroup.THUNDER -> SkyCast(rgb(0x06, 0x0C, 0x14), 0.52f, 0.50f, 0.46f)
-            SkyGroup.SNOW -> SkyCast(rgb(0x2B, 0x3D, 0x54), 0.26f, 0.26f, 0.24f)
-            SkyGroup.FOG -> SkyCast(rgb(0x1A, 0x26, 0x34), 0.42f, 0.40f, 0.38f)
-        } else when (group) {
-            SkyGroup.CLEAR -> null
-            SkyGroup.PARTLY -> SkyCast(rgb(0xB0, 0xC2, 0xD4), 0.26f, 0.24f, 0.28f)
-            SkyGroup.CLOUDY -> SkyCast(rgb(0xA9, 0xBA, 0xCA), 0.30f, 0.34f, 0.44f)
-            SkyGroup.RAIN -> SkyCast(rgb(0xA5, 0xB6, 0xC6), 0.30f, 0.36f, 0.55f)
-            SkyGroup.THUNDER -> SkyCast(rgb(0x9F, 0xB2, 0xC4), 0.34f, 0.38f, 0.52f)
-            SkyGroup.SNOW -> SkyCast(rgb(0xE8, 0xEE, 0xF4), 0.36f, 0.40f, 0.34f)
-            SkyGroup.FOG -> SkyCast(rgb(0xB2, 0xC1, 0xCC), 0.46f, 0.48f, 0.50f)
-        }
-    }
-
-    /** One scene's phase- and weather-adjusted stops (scanned formulas). */
-    private fun sceneStops(
-        dark: Boolean, dayness: Float, warm: Float, group: SkyGroup, shade: Float
-    ): Triple<Int, Int, Int> {
-        var top: Int
-        var mid: Int
-        var bot: Int
-        val warmSky = if (dark) warmSkyDark else warmSkyLight
-        if (dark) {
-            val top0 = rgb(0x13, 0x22, 0x38)
-            val mid0 = rgb(0x1B, 0x33, 0x50)
-            val bot0 = rgb(0x24, 0x3D, 0x59)
-            top = mix(mix(top0, dayBright, 0.42f * dayness), warmSky, 0.18f * warm)
-            mid = mix(mix(mid0, dayBright, 0.34f * dayness), warmSky, 0.16f * warm)
-            bot = mix(mix(bot0, dayBright, 0.12f * dayness), warmSky, 0.08f * warm)
-        } else {
-            val top0 = rgb(0x8F, 0xB4, 0xE6)
-            val mid0 = rgb(0xC2, 0xDC, 0xF5)
-            val bot0 = rgb(0xFD, 0xEB, 0xCB)
-            top = mix(mix(top0, warmSky, 0.30f * warm), nightSlate, 0.40f * (1f - dayness))
-            val midT = mix(nightSlate, bot0, 0.35f)
-            mid = mix(mix(mid0, warmSky, 0.24f * warm), midT, 0.32f * (1f - dayness))
-            bot = mix(bot0, warmSky, 0.12f * warm)
-        }
-        val cast = skyCast(group, dark)
-        if (cast != null && shade > 0f) {
-            top = mix(top, cast.anchor, cast.rTop * shade)
-            mid = mix(mid, cast.anchor, cast.rMid * shade)
-            bot = mix(bot, cast.anchor, cast.rBot * shade)
-        }
-        return Triple(top, mid, bot)
-    }
-
-    /**
-     * The gradient stops of the current scene (v0.1.41): both
-     * scenes' stops are computed with the scanned formulas above
-     * and blended by [sd] (sceneDark). The blend runs slightly
-     * ahead on the lower stops (mid x1.06, bot x1.12, capped at 1)
-     * — the ground darkens before the zenith, which is both how
-     * dusk reads and what the re-scan's tightest ground (dark
-     * glass over the bottom stop at dawn) requires. At sd 0 / 1
-     * the result is exactly the light / dark scene of v0.1.40.
-     */
-    private fun skyStops(
-        dayness: Float, warm: Float, group: SkyGroup, shade: Float, sd: Float
-    ): Triple<Int, Int, Int> {
-        val l = sceneStops(false, dayness, warm, group, shade)
-        if (sd <= 0f) return l
-        val d = sceneStops(true, dayness, warm, group, shade)
-        if (sd >= 1f) return d
-        return Triple(
-            mix(l.first, d.first, sd),
-            mix(l.second, d.second, minOf(1f, sd * 1.06f)),
-            mix(l.third, d.third, minOf(1f, sd * 1.12f))
-        )
-    }
-
-    /**
-     * The ambient glow behind the conclusion (SkyView.State.glow):
-     * warm sunlight in light mode, a pale moonlit blue in dark —
-     * concept A's sun pool, at the scanned strengths. v0.1.38: the
-     * glow thins as the weather cast deepens (shade), so an overcast
-     * or rainy sky has no sunny pool behind the conclusion; a clear
-     * sky keeps the v0.1.37 strength exactly.
-     */
-    private fun skyGlow(shade: Float, sd: Float): Int {
-        val f = 1f - 0.5f * shade
-        val l = withAlpha(rgb(0xFF, 0xEF, 0xD0), (170 * f).toInt())
-        val d = withAlpha(rgb(0x9D, 0xB8, 0xD9), (110 * f).toInt())
-        if (sd <= 0f) return l
-        if (sd >= 1f) return d
-        // v0.1.41: color and alpha both blend with the scene.
-        val rgbPart = mix(l, d, sd)
-        val a = (Color.alpha(l) + (Color.alpha(d) - Color.alpha(l)) * sd).toInt()
-        return Color.argb(
-            a, Color.red(rgbPart), Color.green(rgbPart), Color.blue(rgbPart)
-        )
     }
 
     private fun smoothstepF(a: Float, b: Float, x: Float): Float {
@@ -778,9 +493,7 @@ class MainActivity : Activity() {
     private data class SkyWeather(
         val cloudiness: Float, val cloudDark: Float,
         val rainLevel: Int, val snow: Boolean, val fog: Boolean,
-        // v0.1.38: the palette cast — which mood group the sky is in
-        // and how strongly the cast pulls (0 = the clear v0.1.37 sky).
-        val group: SkyGroup = SkyGroup.CLEAR, val shade: Float = 0f
+        val group: SkyGroup? = null
     )
 
     /**
@@ -791,7 +504,7 @@ class MainActivity : Activity() {
      * source maps its symbols onto the same codes (MetApi), so one
      * table drives both. With no data the sky is time-only.
      * v0.1.38: the same row also names the palette group (via
-     * [skyGroupForCode], shared with the widget) and the cast shade.
+     * [skyGroupForCode], shared with the widget).
      */
     private fun skyWeather(today: DayForecast?, forecastHour: Int = nowHourTokyo()): SkyWeather {
         if (today == null || today.hours.isEmpty()) {
@@ -804,25 +517,24 @@ class MainActivity : Activity() {
         var rain = 0
         var snow = false
         var fog = false
-        var shade = 0f
         when (e.weatherCode) {
             0 -> { cloud = 0.06f; dark = 0.0f }
-            1 -> { cloud = 0.25f; dark = 0.05f; shade = 0.45f }
-            2 -> { cloud = 0.5f; dark = 0.15f; shade = 0.7f }
-            3 -> { cloud = 0.85f; dark = 0.35f; shade = 0.85f }
-            45, 48 -> { cloud = 0.7f; dark = 0.3f; fog = true; shade = 0.75f }
-            51, 53, 55, 56, 57 -> { cloud = 0.8f; dark = 0.45f; rain = 1; shade = 0.5f }
-            61 -> { cloud = 0.85f; dark = 0.5f; rain = 1; shade = 0.65f }
-            63 -> { cloud = 0.9f; dark = 0.6f; rain = 2; shade = 0.8f }
-            65 -> { cloud = 0.95f; dark = 0.7f; rain = 3; shade = 1.0f }
-            66, 67 -> { cloud = 0.9f; dark = 0.6f; rain = 2; shade = 0.8f }
-            71, 73, 75, 77 -> { cloud = 0.85f; dark = 0.4f; snow = true; shade = 0.8f }
-            80 -> { cloud = 0.7f; dark = 0.4f; rain = 1; shade = 0.5f }
-            81 -> { cloud = 0.8f; dark = 0.5f; rain = 2; shade = 0.7f }
-            82 -> { cloud = 0.9f; dark = 0.65f; rain = 3; shade = 0.95f }
-            85, 86 -> { cloud = 0.8f; dark = 0.4f; snow = true; shade = 0.65f }
-            95 -> { cloud = 0.95f; dark = 0.7f; rain = 2; shade = 0.85f }
-            96, 99 -> { cloud = 1.0f; dark = 0.75f; rain = 3; shade = 1.0f }
+            1 -> { cloud = 0.25f; dark = 0.05f }
+            2 -> { cloud = 0.5f; dark = 0.15f }
+            3 -> { cloud = 0.85f; dark = 0.35f }
+            45, 48 -> { cloud = 0.7f; dark = 0.3f; fog = true }
+            51, 53, 55, 56, 57 -> { cloud = 0.8f; dark = 0.45f; rain = 1 }
+            61 -> { cloud = 0.85f; dark = 0.5f; rain = 1 }
+            63 -> { cloud = 0.9f; dark = 0.6f; rain = 2 }
+            65 -> { cloud = 0.95f; dark = 0.7f; rain = 3 }
+            66, 67 -> { cloud = 0.9f; dark = 0.6f; rain = 2 }
+            71, 73, 75, 77 -> { cloud = 0.85f; dark = 0.4f; snow = true }
+            80 -> { cloud = 0.7f; dark = 0.4f; rain = 1 }
+            81 -> { cloud = 0.8f; dark = 0.5f; rain = 2 }
+            82 -> { cloud = 0.9f; dark = 0.65f; rain = 3 }
+            85, 86 -> { cloud = 0.8f; dark = 0.4f; snow = true }
+            95 -> { cloud = 0.95f; dark = 0.7f; rain = 2 }
+            96, 99 -> { cloud = 1.0f; dark = 0.75f; rain = 3 }
         }
         // v0.1.40: the precipitation fallback must not fire on snow
         // hours — a snowy hour carries precipitation too, and lighting
@@ -831,7 +543,11 @@ class MainActivity : Activity() {
         // purpose: foggy hours can genuinely rain. See FIX_v0.1.40.)
         if (!snow && rain == 0 && e.precip >= 0.1) rain = 1
         if (!snow && rain in 1..2 && e.precip >= 2.0) rain = 3
-        return SkyWeather(cloud, dark, rain, snow, fog, skyGroupForCode(e.weatherCode), shade)
+        return SkyWeather(cloud, dark, rain, snow, fog, when {
+            e.weatherCode < 0 && rain == 0 -> null
+            rain > 0 && e.weatherCode !in 95..99 -> SkyGroup.RAIN
+            else -> skyGroupForCode(e.weatherCode)
+        })
     }
 
     private fun applyBackground() {
@@ -846,20 +562,19 @@ class MainActivity : Activity() {
         val dayness = daynessAt(now, sunriseMin, sunsetMin)
         val warm = warmAt(now, sunriseMin, sunsetMin)
         // Keep the ambient light tied to the clock, and the precipitation tied to the selected outing.
-        val selected = if (currentTab != 2) forecast?.let { dates(it).selected } else null
+        val selected = forecast?.let { dates(it).selected }
         val departure = selected?.atTime(prefs.outingHours().start, 0)
         val observedAt = nowTokyo()
         val weatherTime = if (departure != null && departure > observedAt) departure else observedAt
         val w = skyWeather(forecast?.day(weatherTime.toLocalDate().toString()), weatherTime.hour)
         val sd = sceneDarkAt(now, sunriseMin, sunsetMin)
-        val (top, mid, bot) = skyStops(dayness, warm, w.group, w.shade, sd)
-        val glow = skyGlow(w.shade, sd)
         skyView.skyState = SkyView.State(
-            top, mid, bot, sd, glow,
+            sd, warm,
             sunriseMin, sunsetMin, dayness,
-            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog
+            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog, w.group
         )
-        window.statusBarColor = top
+        rootLayout.setBackgroundColor(paper)
+        window.statusBarColor = paper
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             window.insetsController?.setSystemBarsAppearance(
                 if (isDark) 0 else android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
@@ -1053,21 +768,16 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         rootLayout.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Floating pill tab bar (v0.1.37, concept A): the bar no
-        // longer spans the screen edge to edge as a band — it floats
-        // as one rounded glass pill with side margins, and each tab
-        // leads with its picture (HOME / CHART / SLIDERS), the
-        // selected tab a solid navy pill inside it (see showScreen).
         val stackedTabs = fontScale() >= 1.3f
         val tabWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             if (stackedTabs) setPadding(dp(16), dp(6), dp(16), dp(12))
-            else setPadding(dp(16), dp(10), dp(16), dp(16))
+            else setPadding(dp(12), dp(2), dp(12), dp(4))
         }
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(5), dp(5), dp(5), dp(5))
-            background = glassBg(32)
+            background = rule(withAlpha(ink, 100))
         }
         val names = listOf("ホーム", "数値で見る", "設定")
         val tabIcons = listOf(IconKind.HOME, IconKind.CHART, IconKind.SLIDERS)
@@ -1082,7 +792,7 @@ class MainActivity : Activity() {
             val root = LinearLayout(this).apply {
                 orientation = if (stackedTabs) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                minimumHeight = dp(56)
+                minimumHeight = dp(48)
                 if (stackedTabs) setPadding(dp(4), dp(4), dp(4), dp(4))
                 contentDescription = name
                 isClickable = true
@@ -1102,20 +812,7 @@ class MainActivity : Activity() {
         // The living sky sits behind everything, full-bleed (it also
         // paints behind the system bars); the UI column floats on it.
         skyView = SkyView(this)
-        val frame = FrameLayout(this)
-        frame.addView(
-            skyView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        frame.addView(
-            rootLayout,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        setContentView(frame)
+        setContentView(rootLayout)
         // Edge-to-edge (enforced at targetSdk 35): keep content clear of
         // the system bars. The sky behind the root still draws
         // full-bleed behind the bars; only the children are inset. Without this the
@@ -1174,6 +871,7 @@ class MainActivity : Activity() {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (currentTab == 0 && subScreen == SubScreen.NONE && forecast != null) showScreen(0)
     }
 
     override fun onResume() {
@@ -1630,7 +1328,6 @@ class MainActivity : Activity() {
             setTextColor(ink)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(16))
-            skyHaloSmall(this)
         })
         col.addView(primaryButton("もう一度試す") { loadWeather() })
         col.addView(TextView(this).apply {
@@ -1640,7 +1337,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             minHeight = dp(48)
             setPadding(dp(20), 0, dp(20), 0)
-            background = chipGhostBg()
+            setTypeface(null, Typeface.BOLD)
+            background = ghostBg(4)
             contentDescription = "地点を変更、${city().name}"
             isClickable = true
             isFocusable = true
@@ -1670,7 +1368,6 @@ class MainActivity : Activity() {
             textSize = 16f
             setTextColor(sub)
             setPadding(0, dp(16), 0, 0)
-            skyHaloSmall(this)
         })
         content.addView(col)
     }
@@ -1690,6 +1387,7 @@ class MainActivity : Activity() {
     // ---------- screens ----------
 
     private fun showScreen(idx: Int) {
+        (skyView.parent as? ViewGroup)?.removeView(skyView)
         currentTab = idx
         subScreen = SubScreen.NONE
         updateBackCallback()
@@ -1699,13 +1397,7 @@ class MainActivity : Activity() {
         applyBackground()
         // Everything baked below reads the scene as of this moment.
         bakedSceneDark = isDark
-        // The floating pill's glass is rebuilt alongside the sky
-        // (v0.1.37; one material both scenes since v0.1.42): reading
-        // glass, radius 32; the selected
-        // tab is the solid sky-accent pill (radius 28, concentric
-        // with the bar's 5dp padding), icon and label recolored
-        // together.
-        tabBar.background = glassBg(32)
+        tabBar.background = rule(withAlpha(ink, 100))
         tabButtons.forEachIndexed { i, b ->
             b.root.isSelected = i == idx
             if (i == idx) {
@@ -1741,42 +1433,6 @@ class MainActivity : Activity() {
         setPadding(dp(20), dp(24), dp(20), dp(24))
     }
 
-    /**
-     * A soft halo behind text that sits directly on the sky (the
-     * editorial conclusion and its gap note): white in light mode,
-     * near-black in dark mode, so the glyph's immediate ground is
-     * pushed away from the accent in luminance. The v0.1.13 contrast
-     * scan models it as a 0.45 mix toward the halo color (shadow
-     * alpha 0.90 diluted by the blur) and measures the conclusion's
-     * worst case improving from 3.01 to 3.75 (light) and 3.18 to
-     * 5.79 (dark) — see docs/LAYOUT_v0.1.13.md. This is a text
-     * underlay, not a face shadow (faces still take no shadow,
-     * ART_DIRECTION §3).
-     */
-    private fun skyHalo(tv: TextView) {
-        val c = if (isDark) argb(230, 8, 11, 16) else argb(230, 255, 255, 255)
-        tv.setShadowLayer(dp(16).toFloat(), 0f, 0f, c)
-    }
-
-    /**
-     * The small-text sibling of [skyHalo] (v0.1.41): every small
-     * text that sits directly on the sky — the header, the small
-     * lines, section labels and descriptions, the error / loading
-     * words — carries this tighter halo (radius 8dp, same colors).
-     * It is what lets the token side flip deep in the scene
-     * crossing: the halo pushes the glyph's ground away from the
-     * text in luminance on both sides of the flip, so the re-scan
-     * (which models it as a 0.65 mix toward the halo color — a
-     * tighter blur dilutes the 0.90-alpha shadow less than the
-     * conclusion's 16dp halo, modeled at 0.45) passes everywhere,
-     * including the middle of dawn / dusk. See
-     * docs/FEATURE_v0.1.41.md.
-     */
-    private fun skyHaloSmall(tv: TextView) {
-        val c = if (isDark) argb(230, 8, 11, 16) else argb(230, 255, 255, 255)
-        tv.setShadowLayer(dp(8).toFloat(), 0f, 0f, c)
-    }
-
     /** The device font scale (1.0 = the system default size). */
     private fun fontScale(): Float {
         val dm = resources.displayMetrics
@@ -1802,7 +1458,7 @@ class MainActivity : Activity() {
             contentDescription = listOf(label, answer, note).filter { it.isNotEmpty() }.joinToString("、")
         }
         val iv = IconView(this, icon, if (quiet) sub else accent).apply {
-            if (quiet) alpha = 0.65f
+            if (quiet) alpha = 0.86f
         }
         iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
@@ -1810,14 +1466,14 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (quiet) alpha = 0.65f
+            if (quiet) alpha = 0.86f
             textLocale = java.util.Locale.JAPANESE
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val main = text(answer, 18f, if (quiet) sub else ink).apply {
+        val main = text(answer, 16f, if (quiet) sub else ink).apply {
             if (!quiet) setTypeface(null, Typeface.BOLD)
         }
         val noteView = if (note.isNotEmpty()) text(note, 13f, sub) else null
@@ -1892,7 +1548,6 @@ class MainActivity : Activity() {
             textSize = 14f; setTextColor(color)
             setPadding(dp(8), 0, 0, 0)
             if (fontScale() <= 1f) lineHeight = dp(22)
-            skyHaloSmall(this)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
     }
@@ -1924,7 +1579,6 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(ink)
             if (fontScale() <= 1f) lineHeight = dp(22)
-            skyHaloSmall(this)
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1980,7 +1634,7 @@ class MainActivity : Activity() {
      * it again when the day cannot be written.
      */
     private fun aiExplainCard(): ExplainCard {
-        val card = glassCard(12)
+        val card = paperSection(12)
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2198,24 +1852,22 @@ class MainActivity : Activity() {
         }
         val cityButton = TextView(this).apply {
             text = "${city().name} ▾"
-            textSize = 14f; setTextColor(sub); skyHaloSmall(this)
+            textSize = 14f; setTextColor(sub)
             minHeight = dp(54); gravity = Gravity.CENTER
             // Same face as Settings' city chips: a visible edge says
             // "this is a button" (the ghost face is transparent at rest).
-            background = chipGhostBg()
+            setTypeface(null, Typeface.BOLD)
+            background = ghostBg(4)
             contentDescription = "地点を変更、${city().name}"
             isFocusable = true
             setOnClickListener { showScreen(2) }
         }
-        cityButton.setPadding(dp(14), 0, dp(14), 0)
+        cityButton.setPadding(dp(4), 0, dp(8), 0)
         bar.addView(cityButton)
-        // Group the two day choices inside one glass pill track so 今日／明日
-        // clearly read as a paired switcher (concentric radii: 27dp track, 24dp pill).
         val options = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = glassBg(27)
         }
         val today = todayTokyo()
         val afterMidnight = days.active < today
@@ -2239,12 +1891,13 @@ class MainActivity : Activity() {
                     else -> word
                 }
                 textSize = 14f
-                setTextColor(if (chosen) onAccent(accent) else sub)
+                setTextColor(if (chosen) ink else sub)
                 setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
                 alpha = if (enabled) 1f else 0.45f
                 gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48)
                 setPadding(dp(8), 0, dp(8), 0)
-                background = if (chosen) solidBgStates(accent, 24) else ghostBg(24)
+                background = ghostBg(4)
+                if (chosen) foreground = rule(vermilion, bottom = true, weight = 3)
                 contentDescription = if (afterMidnight) "${dateLabel.replace('\n', ' ')}の天気を見る" else "${word}の天気を見る"
                 tag = "forecast-day/$date"
                 isSelected = chosen; isFocusable = true
@@ -2257,6 +1910,16 @@ class MainActivity : Activity() {
                     showCachedForecast(city())
                     detailScrollY = 0
                     showScreen(currentTab)
+                    if (skyMotion() && android.animation.ValueAnimator.areAnimatorsEnabled() &&
+                        getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true) {
+                        // Turn the new sheet about its top edge. The tabs remain fixed.
+                        content.getChildAt(0)?.let { sheet ->
+                            sheet.pivotY = 0f
+                            sheet.rotationX = if (date > days.selected) -9f else 9f
+                            sheet.alpha = 0.72f
+                            sheet.animate().rotationX(0f).alpha(1f).setDuration(205L).start()
+                        }
+                    }
                     if (restoreFocus) window.decorView.findViewWithTag<View>("forecast-day/$date")?.let { updated ->
                         if (accessibilityFocus) updated.performAccessibilityAction(
                             android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
@@ -2275,6 +1938,7 @@ class MainActivity : Activity() {
                 topMargin = dp(8)
             })
         }
+        bar.background = rule(bottom = true)
         return bar
     }
 
@@ -2319,7 +1983,7 @@ class MainActivity : Activity() {
         val gapNoteText = advice.layerNote
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), 0)
+            setPadding(dp(18), dp(6), dp(18), 0)
             addView(forecastHeader(days))
         }
         val col = LinearLayout(this).apply {
@@ -2367,29 +2031,16 @@ class MainActivity : Activity() {
                 lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             }
         }
-        col.addView(centered(scope, 14f, sub).apply {
-            setPadding(0, dp(8), 0, 0)
-            skyHaloSmall(this)
+        val config = resources.configuration
+        val vertical = weatherPerson != null && fontScale() <= 1.2f &&
+            config.screenWidthDp >= 320 && config.screenHeightDp >= 600 &&
+            (headline.big.length <= 7 || config.screenHeightDp >= 710)
+        if (!vertical) col.addView(centered(scope, 14f, sub).apply {
+            setPadding(0, dp(6), 0, 0)
             tighten.add { topPadding(0) }
         })
 
-        // ---- the open sky, above the person ----
-        col.addView(
-            View(this),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
-        val personRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            // 夜の空では紺の人物が溶けるので、後ろに淡い明かりを置く。
-            if (isDark) background = GradientDrawable().apply {
-                gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = dp(150).toFloat()
-                colors = intArrayOf(argb(96, 169, 200, 245), argb(0, 169, 200, 245))
-            }
-        }
         val person = PersonView(this, personSpec)
-        if (weatherPerson == null) personRow.visibility = View.GONE
         // Tapping the figure opens its introduction (v0.1.50).
         person.foreground = ghostBg(24)
         person.setOnClickListener { showPersonIntro(personSpec) }
@@ -2412,49 +2063,43 @@ class MainActivity : Activity() {
             if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
         }
         val padRatio = PersonFigure.padTopRatio(personSpec)
-        personRow.addView(
-            person,
-            LinearLayout.LayoutParams(
-                dp((HOME_PERSON_DP * 0.66f).roundToInt()), dp((HOME_PERSON_DP * (1f + padRatio)).roundToInt())
+        if (weatherPerson != null) {
+            val group = skyView.skyState?.group
+            val portrait = CalendarPortrait(
+                this, person, skyView,
+                if (vertical) VerticalCaption(this, headline.big, 36f, ink, true) else null,
+                if (vertical) VerticalCaption(this, scope, 13f, sub, false) else null,
+                group?.let(Himekuri::seal), ink
             )
-        )
-        col.addView(
-            personRow,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        intro.add(personRow)
+            col.addView(portrait)
+            intro.add(portrait)
+        }
 
         val headlineGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         val headlineFit = fitHeadline(headline.big, HEADLINE_SIZE_MAX_SP, HEADLINE_SIZE_MIN_SP)
-        headlineGroup.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
+        if (!vertical) headlineGroup.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
             tag = "home-headline"
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             setPadding(0, dp(8), 0, 0)
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-            skyHalo(this)
             tighten.add { topPadding(0) }
             shrinkHeadlines.add { textSize = headlineFit.sizeSp * COMPACT_HEADLINE_SCALE }
         })
         headlineGroup.addView(centered(headline.sub, 15f, sub).apply {
             tag = "home-subline"
             setPadding(0, dp(2), 0, 0)
-            skyHaloSmall(this)
         })
         if (pres.note.isNotEmpty()) {
             headlineGroup.addView(centered(pres.note, 15f, ink).apply {
                 setPadding(0, dp(2), 0, 0)
-                skyHaloSmall(this)
             })
         }
         gapNoteText?.let { note ->
             headlineGroup.addView(centered(note, 16f, accent).apply {
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, dp(4), 0, 0)
-                skyHalo(this)
                 tighten.add { topPadding(0) }
             })
         }
@@ -2516,9 +2161,14 @@ class MainActivity : Activity() {
         }
         val answers = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = glassBg(24)
-            foreground = ghostBg(24)
-            setPadding(dp(16), dp(4), dp(16), dp(4))
+            background = rule()
+            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE or LinearLayout.SHOW_DIVIDER_END
+            dividerDrawable = GradientDrawable().apply {
+                setColor(withAlpha(ink, 65))
+                setSize(-1, dp(1))
+            }
+            foreground = ghostBg(4)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             isClickable = true
             setOnClickListener { showScreen(1) }
         }
@@ -2555,7 +2205,7 @@ class MainActivity : Activity() {
         ).apply { topMargin = dp(10) }
         col.addView(answers, answersLp)
         tighten.add {
-            answers.setPadding(dp(16), dp(2), dp(16), dp(2))
+            answers.setPadding(dp(4), dp(2), dp(4), dp(2))
             answersLp.topMargin = dp(4)
         }
         intro.add(answers)
@@ -2586,7 +2236,6 @@ class MainActivity : Activity() {
             addLine(TextView(this).apply {
                 text = "予備のデータで表示しています"
                 textSize = 13f; setTextColor(sub)
-                skyHaloSmall(this)
             })
         }
         if (staleCache) {
@@ -2602,7 +2251,6 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setOnClickListener { loadWeather(force = true) }
                 textSize = 13f; setTextColor(sub)
-                skyHaloSmall(this)
             })
         } else if (forecastFetchedAt > 0L) {
             addLine(TextView(this).apply {
@@ -2621,7 +2269,6 @@ class MainActivity : Activity() {
                 textSize = 12f
                 setTextColor(sub)
                 alpha = 0.85f
-                skyHaloSmall(this)
             })
         }
         if (nightNoTomorrow) {
@@ -2632,7 +2279,6 @@ class MainActivity : Activity() {
             addLine(TextView(this).apply {
                 text = "明日のデータが届いていないため、今日を表示しています"
                 textSize = 13f; setTextColor(sub)
-                skyHaloSmall(this)
             })
         }
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
@@ -2645,7 +2291,9 @@ class MainActivity : Activity() {
 
         val homeScroll = HomeScrollView(
             this, col, person,
-            if (weatherPerson == null) null else HOME_PERSON_DP,
+            if (weatherPerson == null) null else minOf(
+                HOME_PERSON_DP, ((config.screenWidthDp - if (vertical) 134 else 36) / 0.66f).toInt()
+            ),
             padRatio,
             // 特大の文字（1.5倍以上）は詰めても入りきらないので、
             // 利用者が選んだ大きさのままスクロールで見せる。
@@ -2666,6 +2314,9 @@ class MainActivity : Activity() {
             introAnimate = false
             stageIn(intro)
         }
+        if (resumed) {
+            applySkyMotion()
+        }
 
     }
 
@@ -2683,9 +2334,8 @@ class MainActivity : Activity() {
             text = "今日の人"
             textSize = 30f
             setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             setPadding(0, dp(4), 0, 0)
-            skyHalo(this)
         })
         // The day's own figure, large: the same layered spec Home
         // is wearing right now, composer pad included.
@@ -2695,6 +2345,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, dp(16), 0, 0)
         }
+        row.background = portraitDisc()
         val pv = PersonView(this, spec)
         pv.contentDescription = "今日の人の全身像"
         row.addView(
@@ -2875,11 +2526,11 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun glassCard(topMarginDp: Int): LinearLayout {
+    private fun paperSection(topMarginDp: Int): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(16))
-            background = glassBg(24)
+            setPadding(dp(4), dp(16), dp(4), dp(12))
+            background = rule(withAlpha(ink, 150))
         }
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2921,12 +2572,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val iv = IconView(this, icon, sub)
+        val iv = IconView(this, icon, vermilion)
         iv.contentDescription = text
         head.addView(iv, LinearLayout.LayoutParams(dp(18), dp(18)))
         head.addView(TextView(this).apply {
-            this.text = text; textSize = 13f
-            setTypeface(null, Typeface.BOLD); setTextColor(sub)
+            this.text = text; textSize = 16f
+            useMincho(); setTextColor(sub)
             setPadding(dp(6), 0, 0, 0)
         })
         card.addView(head)
@@ -3138,7 +2789,7 @@ class MainActivity : Activity() {
         val outing = prefs.outingHours()
         val today = f.displayDay(days.selected, outing) ?: run { showError("外出の予報がありません", network = false); return }
         val crossesMidnight = outing.end < outing.start
-        val col = column()
+        val col = column().apply { setPadding(dp(18), dp(6), dp(18), dp(24)) }
         col.addView(forecastHeader(days))
         val nowHour = when (todayTokyo()) {
             days.selected -> nowHourTokyo()
@@ -3164,7 +2815,7 @@ class MainActivity : Activity() {
         val stripHours = if (selectedDayHours.isNotEmpty()) selectedDayHours else upcomingHours(f)
         val stripTitle = if (selectedDayHours.isNotEmpty()) "明日の時間ごと予報" else "これからの時間ごと予報"
         if (stripHours.isNotEmpty()) {
-            val stripCard = glassCard(16)
+            val stripCard = paperSection(0).apply { background = null }
             cardTitle(stripCard, IconKind.CLOCK, stripTitle)
             stripCard.addView(hourlyStrip(stripHours, showNow = selectedDayHours.isEmpty()))
             col.addView(stripCard)
@@ -3174,7 +2825,7 @@ class MainActivity : Activity() {
         // actually holds — never padded with days we do not have ----
         val dailyDays = upcomingDays(f)
         if (dailyDays.isNotEmpty()) {
-            val dailyCard = glassCard(12)
+            val dailyCard = paperSection(12)
             cardTitle(dailyCard, IconKind.CALENDAR, "${dailyDays.size}日間の予報")
             for (day in dailyDays) dailyCard.addView(dailyRow(day))
             col.addView(dailyCard)
@@ -3184,7 +2835,7 @@ class MainActivity : Activity() {
         // Since v0.1.47 it lives in the くわしく fold under the
         // ordinary blocks; the chart that shared this card moved to
         // the 降水 card below. ----
-        val heroCard = glassCard(8)
+        val heroCard = paperSection(8)
         val heroLabel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -3238,7 +2889,7 @@ class MainActivity : Activity() {
 
         // ---- 体感温度と降水カード (v0.1.47): the day's shape — feel line +
         // rain bars — as its own block, out of the hero card ----
-        val rainCard = glassCard(12)
+        val rainCard = paperSection(12)
         cardTitle(rainCard, IconKind.CLOUD_RAIN, "体感温度と降水")
         rainCard.addView(TextView(this).apply {
             text = series.legend(largeType = fontScale() >= 1.3f)
@@ -3263,7 +2914,7 @@ class MainActivity : Activity() {
         col.addView(rainCard)
 
         // ---- 気圧カード: current value + sparkline + one line ----
-        val presCard = glassCard(12)
+        val presCard = paperSection(12)
         val presHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -3344,7 +2995,7 @@ class MainActivity : Activity() {
         col.addView(disclosure("くわしく", detailExpanded, { detailExpanded = it }) {
             val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             wrap.addView(heroCard)
-            val card = glassCard(8)
+            val card = paperSection(8)
             card.setPadding(dp(12), dp(8), dp(12), dp(8))
             addHourlyForecast(card, today, detailHourRange)
             // The pressure card already reports the largest significant change.
@@ -3684,19 +3335,19 @@ class MainActivity : Activity() {
         topMarginDp: Int = 12,
         body: LinearLayout.() -> Unit
     ): LinearLayout {
-        val card = glassCard(topMarginDp)
+        val card = paperSection(topMarginDp)
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val iv = IconView(this, icon, ink)
+        val iv = IconView(this, icon, vermilion)
         iv.contentDescription = title
         head.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
         head.addView(TextView(this).apply {
             text = title
             textSize = 16f
             setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             setPadding(dp(8), 0, 0, 0)
         })
         card.addView(head)
@@ -3728,8 +3379,8 @@ class MainActivity : Activity() {
         val stacked = fontScale() >= 1.5f
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-            background = glassBg(24)
+            setPadding(0, dp(6), 0, dp(6))
+            background = rule(withAlpha(ink, 150))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
@@ -3746,7 +3397,7 @@ class MainActivity : Activity() {
             contentDescription = "$label、$value"
             setOnClickListener { onClick() }
         }
-        val iv = IconView(this, icon, ink).apply {
+        val iv = IconView(this, icon, vermilion).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         row.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
@@ -3754,7 +3405,7 @@ class MainActivity : Activity() {
             text = label
             textSize = 16f
             setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setOnClickListener { row.performClick() }
         }
@@ -3963,10 +3614,9 @@ class MainActivity : Activity() {
         refreshAiStatus()
 
         col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "着せ替え") {
-            val sky = skyView.skyState!!
             showDressUp(
                 this, homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
-                intArrayOf(sky.top, sky.mid, sky.bot)
+                Himekuri.color(skyView.skyState?.group ?: SkyGroup.CLEAR)
             )
         })
 
@@ -3979,7 +3629,6 @@ class MainActivity : Activity() {
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
-            skyHaloSmall(this)
             // 見た目テストの隠し入口: 版表示の長押し。
             tag = "version"
             minHeight = dp(72)
@@ -4001,6 +3650,13 @@ class MainActivity : Activity() {
             scroller.scrollTo(0, oldY)
             if (announcement != null) scroller.announceForAccessibility(announcement)
         }
+    }
+
+    private fun portraitDisc(): Drawable = LayerDrawable(arrayOf(
+        Himekuri.disc(Himekuri.color(skyView.skyState?.group ?: SkyGroup.CLEAR))
+    )).apply {
+        setLayerSize(0, dp(220), dp(220))
+        setLayerGravity(0, Gravity.CENTER)
     }
 
     private fun previewWeather(today: DayForecast?, autoRank: Int) = PersonFigure.spec(
@@ -4210,40 +3866,25 @@ class MainActivity : Activity() {
         // the wall clock (v0.1.41): 昼 is the light scene and 夜 the
         // dark one whatever the device's mode or the real hour is.
         val sd = sceneDarkAt(minutes, sunriseMin, sunsetMin)
-        val (top, mid, bot) = skyStops(dayness, warm, w.group, w.shade, sd)
-        val glow = skyGlow(w.shade, sd)
         return SkyView.State(
-            top, mid, bot, sd, glow,
+            sd, warm,
             sunriseMin, sunsetMin, dayness,
-            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog
+            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog, w.group
         )
     }
 
-    /**
-     * Segmented control (v0.1.8): the tab bar's pattern reused — a
-     * pale sky pill container, the selected segment a solid accent
-     * pill, the rest quiet text. State reads from fill + bold +
-     * label, never from color alone. Registered in UI_CATALOG.
-     * (v0.1.37: the container was the day's tint; it is a fixed pale
-     * sky grey-blue now, like everything else in the concept-A
-     * world.)
-     */
     private fun segmentedControl(
         labels: List<String>,
         selected: Int,
         group: String? = null,
         onSelect: (Int) -> Unit
     ): LinearLayout {
-        val containerColors = if (isDark) {
-            intArrayOf(rgb(0x27, 0x3D, 0x59), rgb(0x1E, 0x31, 0x4A))
-        } else {
-            intArrayOf(rgb(0xD9, 0xE5, 0xF3), rgb(0xC7, 0xD8, 0xEE))
-        }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, containerColors).apply {
-                cornerRadius = dp(24).toFloat()
+            background = GradientDrawable().apply {
+                setColor(withAlpha(ink, 14))
+                cornerRadius = dp(8).toFloat()
             }
         }
         labels.forEachIndexed { i, label ->
@@ -4258,7 +3899,7 @@ class MainActivity : Activity() {
                 isSelected = i == selected
                 if (group != null) tag = "$group/$label"
                 if (i == selected) {
-                    background = solidBgStates(accent, 24)
+                    background = solidBgStates(accent, 8)
                     setTextColor(onAccent(accent))
                     setTypeface(null, Typeface.BOLD)
                 } else {
@@ -4294,7 +3935,7 @@ class MainActivity : Activity() {
                     isFocusable = true
                     minHeight = dp(48)
                     if (selected) {
-                        background = solidBgStates(accent, 24)
+                        background = solidBgStates(accent, 8)
                         setTextColor(onAccent(accent))
                         setTypeface(null, Typeface.BOLD)
                     } else {
@@ -4327,43 +3968,22 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    /** Quiet outlined pill for unselected city chips, with a pressed state. */
-    private fun chipGhostBg(): StateListDrawable {
-        val stroke = withAlpha(sub, 140)
-        fun face(topAlpha: Int, botAlpha: Int): GradientDrawable =
-            GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(withAlpha(glassTint, topAlpha), withAlpha(glassTint, botAlpha))
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), stroke)
-            }
-        // v0.1.42: the chip face is a step of the same glass material
-        // as the cards it sits on — the glass fill profile itself
-        // (158 -> 138, with the shared crossing thickening), pressed
-        // one step thicker (200 -> 180). Until v0.1.41 the face was a
-        // white veil whose alpha differed per side (90/140 light,
-        // 36/64 dark), one of the per-side texture differences the
-        // user asked to unify. The sub stroke is unchanged.
-        val m = glassThicken()
-        val states = StateListDrawable()
-        states.addState(intArrayOf(android.R.attr.state_pressed), face(200, 180))
-        states.addState(
-            intArrayOf(),
-            face(
-                (158 * m).toInt().coerceAtMost(255),
-                (138 * m).toInt().coerceAtMost(255)
-            )
-        )
-        return states
+    private fun chipGhostBg(): StateListDrawable = StateListDrawable().apply {
+        fun face(fill: Int) = GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), withAlpha(sub, 120))
+        }
+        addState(intArrayOf(android.R.attr.state_pressed), face(withAlpha(ink, 40)))
+        addState(intArrayOf(android.R.attr.state_focused), face(withAlpha(ink, 28)))
+        addState(intArrayOf(), face(Color.TRANSPARENT))
     }
 
-    /** 設定の選択肢を包む読み物ガラス面。行自体は面を持たない (入れ子にしない)。 */
     private fun sectionCard(inner: View): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
-            background = glassBg(24)
+            background = rule(withAlpha(ink, 150))
         }
         card.addView(inner)
         // The 8dp gap above the card used to come from the description's
@@ -4391,7 +4011,6 @@ class MainActivity : Activity() {
             textSize = 16f; setTextColor(ink)
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(8), 0, 0, 0)
-            skyHaloSmall(this)
         })
         return row
     }
@@ -4401,6 +4020,5 @@ class MainActivity : Activity() {
         textSize = 13f; setTextColor(sub)
         setPadding(0, dp(4), 0, 0)
         lineHeight = dp(21)
-        skyHaloSmall(this)
     }
 }

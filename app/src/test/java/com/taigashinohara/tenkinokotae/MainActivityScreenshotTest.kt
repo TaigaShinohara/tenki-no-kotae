@@ -104,6 +104,11 @@ class MainActivityScreenshotTest {
         )
         assertNotNull(ScreenshotSupport.findByText(decor, "日傘を持って"))
         assertNotNull(ScreenshotSupport.findByText(decor, "日傘"))
+        val title = decor.findViewWithTag<android.widget.TextView>("home-headline")
+        assertTrue(title is VerticalCaption)
+        val sky = ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().single()
+        assertTrue(sky.width == sky.height && sky.width > 0)
+        assertNotNull(ScreenshotSupport.findByText(decor, "晴"))
         capture(activity, "home.png")
     }
 
