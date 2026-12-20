@@ -112,7 +112,7 @@ class MainActivityCardFitTest {
         )
         assertNotNull(
             "the strongest sunscreen answer should be up",
-            ScreenshotSupport.findByText(decor, "必須＋帽子か日傘も")
+            ScreenshotSupport.findByText(decor, "必須")
         )
         val headline = decor.findViewWithTag<TextView>("home-headline")
         assertEquals("気圧 低め", headline.text.toString())
@@ -157,6 +157,19 @@ class MainActivityCardFitTest {
         val bitmap = ScreenshotSupport.drawToBitmap(decor)
         ScreenshotSupport.assertNotBlank(bitmap, "home_cardfit_bigfont.png")
         ScreenshotSupport.captureGolden(bitmap, "home_cardfit_bigfont.png")
+    }
+
+    @Test
+    fun strongSunWithRainKeepsSunProtectionAlternatives() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        ScreenshotSupport.seedCache(RuntimeEnvironment.getApplication(), ScreenshotSupport.weatherCacheJson(
+            code = 63, prob = 80, prec = 2.5, base = 27.5, amp = 3.5, uvPeak = 9.2,
+            dailyMax = List(3) { 32.0 }, dailyMin = List(3) { 22.0 }, dailyUv = List(3) { 9.2 }
+        ))
+        val decor = launch().window.decorView
+        assertNotNull(ScreenshotSupport.findByText(decor, "雨傘"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "必須＋帽子か日傘も"))
+        assertRowsFit(decor)
     }
 
     @Test

@@ -74,7 +74,7 @@ class MainActivityNavigationTest {
         // Detail: v0.1.47 leads with the hourly strip; the 体感温度
         // hero + UV最大 stat live in the くわしく fold. No figure.
         clickTab(activity, "数値で見る")
-        assertNotNull(ScreenshotSupport.findByText(decor, "これからの時間ごと予報"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "これからの予報"))
         val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
         assertNotNull("detail should carry the くわしく fold", fold)
         fold!!.performClick()
@@ -177,7 +177,7 @@ class MainActivityNavigationTest {
         val answerRow = decor.findViewWithTag<android.view.View>("answer/clothing")
         (answerRow.parent as android.view.View).performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull(ScreenshotSupport.findByText(decor, "これからの時間ごと予報"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "これからの予報"))
 
         // Back from Detail returns to Home.
         activity.onBackPressed()
