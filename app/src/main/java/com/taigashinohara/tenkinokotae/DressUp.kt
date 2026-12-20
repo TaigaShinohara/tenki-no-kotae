@@ -78,9 +78,9 @@ internal data class DressUp(
 }
 
 /** 着せ替え画面。[weather] はホームの人物と同じ判定、[sky] は天気の円の色。 */
-internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
+internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: Boolean): AlertDialog {
     val inkNavy = 0xFF1E2C5F.toInt()
-    val subNavy = 0xFF2E3C72.toInt()
+    val palette = Himekuri.DialogPalette(dark)
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
     fun closePillBg(): StateListDrawable {
@@ -101,7 +101,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
     var selection = DressUp.load(context)
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = Himekuri.surface(::dp)
+        background = palette.surface(::dp)
         setPadding(dp(18), dp(20), dp(18), dp(18))
     }
 
@@ -109,7 +109,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
         text = "着せ替え"
         textSize = 18f
         useMincho()
-        setTextColor(inkNavy)
+        setTextColor(palette.ink)
         setPadding(dp(4), 0, dp(4), dp(12))
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     })
@@ -119,7 +119,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
     // Leave room for the choices on a short screen.
     val screenDp = context.resources.displayMetrics.run { heightPixels / density }
     val personH = (screenDp * 0.22f).roundToInt().coerceIn(120, 170)
-    root.addView(FrameLayout(context).apply {
+    val previewFrame = FrameLayout(context).apply {
         background = LayerDrawable(arrayOf(Himekuri.disc(sky))).apply {
             setLayerSize(0, dp(personH), dp(personH))
             setLayerGravity(0, Gravity.CENTER)
@@ -130,9 +130,13 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
             dp((personH * (1f + PersonFigure.padTopRatio(selection.wear(weather)))).roundToInt()),
             Gravity.CENTER
         ))
-    })
+    }
+    // Keep the controls reachable even in a short landscape window.
+    val scrollPreview = context.resources.configuration.screenHeightDp < 480
+    if (!scrollPreview) root.addView(previewFrame)
     val col = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
+        if (scrollPreview) addView(previewFrame, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setPadding(0, 0, 0, dp(4))
     }
     val refresh = mutableListOf<() -> Unit>()
@@ -152,7 +156,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
             text = title
             textSize = 13f
             useMincho()
-            setTextColor(subNavy)
+            setTextColor(palette.sub)
             setPadding(dp(4), dp(16), 0, dp(8))
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
@@ -162,7 +166,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
             val labelView = TextView(context).apply {
                 text = display
                 textSize = 12f
-                setLines(2)
+                minLines = 2
                 // Keeps two-line labels the same height whatever font draws them.
                 if (Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
                 gravity = Gravity.CENTER
@@ -235,6 +239,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
         useMincho()
         setTextColor(Color.WHITE)
         background = closePillBg()
+        if (dark) background.setTint(0xFF40598D.toInt())
         minHeight = dp(48)
         setPadding(dp(24), 0, dp(24), 0)
         setOnClickListener { dialog.dismiss() }
@@ -245,6 +250,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
     dialog = AlertDialog.Builder(context).setView(root).create()
     dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     dialog.show()
+    return dialog
 }
 
 /** The neckline and chest only, large enough to compare muffler patterns. */

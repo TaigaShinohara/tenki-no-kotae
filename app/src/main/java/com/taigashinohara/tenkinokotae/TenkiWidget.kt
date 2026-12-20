@@ -34,10 +34,11 @@ object WidgetSnapshot {
         val figure: PersonSpec?,
         val compactAnswers: String,
         val accentDark: Int,
-        // v0.1.38: the sky the widget's face follows — the current
-        // hour's weather code (-1 = unknown) and today's sunrise /
+        // v0.1.38: the sky the widget's face follows — the outing
+        // hour’s weather code (-1 = unknown) and today's sunrise /
         // sunset in minutes.
         val weatherCode: Int = -1,
+        val forecastHour: Int? = null,
         val sunriseMin: Int = 360,
         val sunsetMin: Int = 1080,
         val updatedAt: Long,
@@ -61,6 +62,7 @@ object WidgetSnapshot {
             ?.let { Forecast(stored.forecast.days + it) } ?: stored.forecast
         val advice = outingAdvice(comparison, date, hours, prefs.getInt("feel", 0), now = local.toLocalDateTime())
         if (advice.hours.isEmpty()) return null
+        val disc = stored.forecast.discHour(date, hours, local.toLocalDateTime())
         val sky = stored.forecast.day(local.toLocalDate().toString())
         fun minutes(iso: String?, fallback: Int): Int =
             iso?.substringAfter("T", "")?.take(5)?.let { runCatching {
@@ -105,7 +107,7 @@ object WidgetSnapshot {
             accentDark = outfit?.let { accentByRank[it.rank] } ?: Color.rgb(0xF5, 0xF1, 0xEA),
             partial = advice.coverageNote != null, finished = advice.finished,
             activeReturnHour = advice.returnHourLabel.takeIf { advice.remainingTrip },
-            weatherCode = sky?.hour(local.hour)?.weatherCode ?: -1,
+            weatherCode = disc?.discCode() ?: -1, forecastHour = disc?.hour,
             sunriseMin = minutes(sky?.sunrise, 360), sunsetMin = minutes(sky?.sunset, 1080),
             updatedAt = stored.fetchedAt
         )
@@ -176,7 +178,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
          * Which face the snapshot's sky asks for: the phase comes
          * from the snapshot's sunrise / sunset against the current
          * time in Asia/Tokyo (the app's timezone), the wet flag from
-         * the weather group of the snapshot's current-hour code —
+         * the weather group of the snapshot's outing-hour code —
          * the same [skyGroupForCode] mapping the app palette uses.
          * Rain / snow / thunder / fog are wet; cloudy still reads
          * as sky on the day face, so it stays with the clear faces.
@@ -296,9 +298,13 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                         PersonHeld.NONE -> "外出の服装"
                     }
                     val mood = figure.mood.description
+                    val group = data.weatherCode.takeIf { it >= 0 }?.let(::skyGroupForCode)
+                    val skyLabel = if (group != null && data.forecastHour != null)
+                        "${data.forecastHour}時の天気、${weatherWordForCode(data.weatherCode)}" else ""
                     views.setContentDescription(R.id.widget_person,
-                        if (mood.isEmpty()) description else "$description、$mood")
-                    views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure, data.weatherCode))
+                        listOf(description, mood, skyLabel).filter { it.isNotEmpty() }.joinToString("、"))
+                    val color = Himekuri.discColor(group, data.outingDate.monthValue, 0f, if (dayFace) 0f else 1f)
+                    views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure, color))
                 }
             }
             val outingDate = data?.outingDate?.toString()
@@ -320,10 +326,10 @@ class TenkiWidgetProvider : AppWidgetProvider() {
          * [PersonComposer] routine renders into a Bitmap instead —
          * one composition, two hosts, never a second implementation.
          */
-        private fun personBitmap(context: Context, spec: PersonSpec, code: Int): Bitmap {
+        private fun personBitmap(context: Context, spec: PersonSpec, color: Int): Bitmap {
             val bmp = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            val disc = Himekuri.disc(if (code < 0) 0xFFC9D4DC.toInt() else Himekuri.color(skyGroupForCode(code)))
+            val disc = Himekuri.disc(color)
             disc.setBounds(0, 74, 192, 266)
             disc.draw(canvas)
             PersonComposer.draw(canvas, context, DressUp.load(context).wear(spec), 0f, 0f, 192f, 384f)

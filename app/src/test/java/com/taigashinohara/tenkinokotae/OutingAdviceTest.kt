@@ -18,6 +18,27 @@ class OutingAdviceTest {
         return DayForecast(date.toString(), hours, 23.0, 23.0, 23.0, 0.0, "", "")
     }
 
+    @Test fun discTracksDepartureThenCurrentHourWhileGearIncludesLaterRain() {
+        val hours = OutingHours(9, 19)
+        val forecast = Forecast(listOf(day { if (it.hour == 17) it.copy(precip = 1.5) else it }))
+        val morning = date.atTime(7, 30)
+        assertEquals(9, forecast.discHour(date, hours, morning)?.hour)
+        assertEquals(0, forecast.discHour(date, hours, morning)?.discCode())
+        assertEquals(Rules.UmbrellaLevel.NEED, outingAdvice(forecast, date, hours, now = morning).umbrella?.level)
+        assertEquals(61, forecast.discHour(date, hours, date.atTime(17, 20))?.discCode())
+    }
+
+    @Test fun overnightDiscUsesNextDaySnowAndDoesNotInventMissingHours() {
+        val tomorrow = date.plusDays(1)
+        val hours = OutingHours(20, 4)
+        val now = tomorrow.atTime(1, 10)
+        val forecast = Forecast(listOf(day(), day(tomorrow, 2..4) { it.copy(weatherCode = 73, precip = 2.0) }))
+        val entry = forecast.discHour(date, hours, now)
+        assertEquals(2, entry?.hour)
+        assertEquals(73, entry?.discCode())
+        assertNull(Forecast(listOf(day())).discHour(date, hours, now))
+    }
+
     @Test fun rainAtTwentyAgreesWithReturnAndAnEarlierReturnAvoidsIt() {
         val forecast = Forecast(listOf(day { if (it.hour == 20) it.copy(precip = 1.3) else it }))
         val late = outingAdvice(forecast, date)

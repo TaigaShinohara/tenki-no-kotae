@@ -497,7 +497,7 @@ class MainActivity : Activity() {
     )
 
     /**
-     * Weather -> sky elements, from the hour entry nearest to now.
+     * Weather -> sky elements, from the selected forecast hour.
      * cloudiness drives how many clouds are awake, cloudDark how grey
      * they are, rainLevel 0..3 the streak density; snow / fog get
      * their own layers. WMO weather codes (Open-Meteo); the backup
@@ -506,12 +506,8 @@ class MainActivity : Activity() {
      * v0.1.38: the same row also names the palette group (via
      * [skyGroupForCode], shared with the widget).
      */
-    private fun skyWeather(today: DayForecast?, forecastHour: Int = nowHourTokyo()): SkyWeather {
-        if (today == null || today.hours.isEmpty()) {
-            return SkyWeather(0f, 0f, 0, snow = false, fog = false)
-        }
-        val e = today.hour(forecastHour) ?: today.hours.minByOrNull { kotlin.math.abs(it.hour - forecastHour) }
-            ?: return SkyWeather(0f, 0f, 0, snow = false, fog = false)
+    private fun skyWeather(e: HourEntry?): SkyWeather {
+        if (e == null) return SkyWeather(0f, 0f, 0, snow = false, fog = false)
         var cloud = 0.4f
         var dark = 0.15f
         var rain = 0
@@ -543,11 +539,8 @@ class MainActivity : Activity() {
         // purpose: foggy hours can genuinely rain. See FIX_v0.1.40.)
         if (!snow && rain == 0 && e.precip >= 0.1) rain = 1
         if (!snow && rain in 1..2 && e.precip >= 2.0) rain = 3
-        return SkyWeather(cloud, dark, rain, snow, fog, when {
-            e.weatherCode < 0 && rain == 0 -> null
-            rain > 0 && e.weatherCode !in 95..99 -> SkyGroup.RAIN
-            else -> skyGroupForCode(e.weatherCode)
-        })
+        val group = e.discCode().takeIf { it >= 0 }?.let(::skyGroupForCode)
+        return SkyWeather(cloud, dark, rain, snow, fog, group)
     }
 
     private fun applyBackground() {
@@ -562,18 +555,21 @@ class MainActivity : Activity() {
         val dayness = daynessAt(now, sunriseMin, sunsetMin)
         val warm = warmAt(now, sunriseMin, sunsetMin)
         // Keep the ambient light tied to the clock, and the precipitation tied to the selected outing.
-        val selected = forecast?.let { dates(it).selected }
-        val departure = selected?.atTime(prefs.outingHours().start, 0)
         val observedAt = nowTokyo()
-        val weatherTime = if (departure != null && departure > observedAt) departure else observedAt
-        val w = skyWeather(forecast?.day(weatherTime.toLocalDate().toString()), weatherTime.hour)
+        val selected = forecast?.let { dates(it, observedAt).selected }
+        val hour = selected?.let { forecast?.discHour(it, prefs.outingHours(), observedAt) }
+        val w = skyWeather(hour)
         val sd = sceneDarkAt(now, sunriseMin, sunsetMin)
         skyView.skyState = SkyView.State(
             sd, warm,
             sunriseMin, sunsetMin, dayness,
-            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog, w.group
+            w.cloudiness, w.cloudDark, w.rainLevel, w.snow, w.fog, w.group,
+            hour?.hour, (selected ?: observedAt.toLocalDate()).monthValue
         )
-        rootLayout.setBackgroundColor(paper)
+        if (appliedPaper != paper) {
+            rootLayout.background = Himekuri.paperDrawable(resources, paper)
+            appliedPaper = paper
+        }
         window.statusBarColor = paper
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             window.insetsController?.setSystemBarsAppearance(
@@ -589,6 +585,7 @@ class MainActivity : Activity() {
 
     // ---------- state ----------
 
+    private var appliedPaper: Int? = null
     private lateinit var rootLayout: LinearLayout
     private lateinit var skyView: SkyView
     private lateinit var content: FrameLayout
@@ -754,6 +751,10 @@ class MainActivity : Activity() {
     private fun skyMotion(): Boolean = prefs.getBoolean("skymotion", true)
 
     /** Applies the 空の動き setting to the live sky at once (the settings toggle calls this). */
+    private fun motionAllowed(): Boolean =
+        skyMotion() && android.animation.ValueAnimator.areAnimatorsEnabled() &&
+            getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true
+
     private fun applySkyMotion() {
         if (!::skyView.isInitialized) return
         skyView.motionEnabled = skyMotion()
@@ -803,9 +804,11 @@ class MainActivity : Activity() {
             root.addView(label)
             TabButton(root, icon, label)
         }
-        tabButtons.forEach {
-            // ART_DIRECTION §5: tab touch target is 56dp (was 52 in v0.1.4).
-            tabBar.addView(it.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        tabButtons.forEachIndexed { index, button ->
+            // Reserve space for 数値で見る on narrow handsets.
+            val narrow = resources.configuration.screenWidthDp < 350
+            val weight = if (narrow && index == 1) 1.2f else 1f
+            tabBar.addView(button.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight))
         }
         tabWrap.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         rootLayout.addView(tabWrap)
@@ -846,8 +849,18 @@ class MainActivity : Activity() {
         return true
     }
 
+    private var settingsDialog: android.app.Dialog? = null
+
+    private fun trackSettingsDialog(dialog: android.app.Dialog) {
+        settingsDialog = dialog
+        dialog.setOnDismissListener { if (settingsDialog === dialog) settingsDialog = null }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.hasExtra(EXTRA_OUTING_DATE) || intent.action == ACTION_REFRESH_WIDGET) {
+            settingsDialog?.dismiss()
+        }
         if (selectWidgetOuting(intent)) {
             showCachedForecast(city())
             showScreen(0)
@@ -940,6 +953,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        settingsDialog?.dismiss()
         if (android.os.Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {
             (backInvokedCallback as? android.window.OnBackInvokedCallback)?.let {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
@@ -1910,8 +1924,7 @@ class MainActivity : Activity() {
                     showCachedForecast(city())
                     detailScrollY = 0
                     showScreen(currentTab)
-                    if (skyMotion() && android.animation.ValueAnimator.areAnimatorsEnabled() &&
-                        getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true) {
+                    if (motionAllowed()) {
                         // Turn the new sheet about its top edge. The tabs remain fixed.
                         content.getChildAt(0)?.let { sheet ->
                             sheet.pivotY = 0f
@@ -2398,7 +2411,7 @@ class MainActivity : Activity() {
      * state even if an animation is interrupted.
      */
     private fun stageIn(views: List<View>) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return
+        if (!motionAllowed()) return
         views.forEachIndexed { i, v ->
             v.alpha = 0f
             v.translationY = dp(8).toFloat()
@@ -3456,12 +3469,12 @@ class MainActivity : Activity() {
 
         val hours = prefs.outingHours()
         col.addView(settingsActionRow(IconKind.CLOCK, "外出する時間", hours.label, tag = "outing-hours") {
-            showOutingHoursPicker(this, hours) { selected ->
+            showOutingHoursPicker(this, hours, isDark) { selected ->
                 settingChanged("outing-hours", "外出する時間を${selected.label}に変更しました")
                 prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
                 TenkiWidgetProvider.requestUpdate(this)
                 showScreen(2)
-            }
+            }.also(::trackSettingsDialog)
         })
 
         val feelValues = listOf(1, 0, -1)
@@ -3616,8 +3629,8 @@ class MainActivity : Activity() {
         col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "着せ替え") {
             showDressUp(
                 this, homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
-                Himekuri.color(skyView.skyState?.group ?: SkyGroup.CLEAR)
-            )
+                skyView.skyState?.discColor ?: Himekuri.color(SkyGroup.CLOUDY), isDark
+            ).also(::trackSettingsDialog)
         })
 
         // Footer carries the version only (v0.1.7): the two attribution
@@ -3625,7 +3638,7 @@ class MainActivity : Activity() {
         // source's attribution directly under the data it describes —
         // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v0.1.54（プロトタイプ）"
+            text = "天気のこたえ v${packageManager.getPackageInfo(packageName, 0).versionName}（プロトタイプ）"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
             lineHeight = dp(21)
@@ -3653,7 +3666,7 @@ class MainActivity : Activity() {
     }
 
     private fun portraitDisc(): Drawable = LayerDrawable(arrayOf(
-        Himekuri.disc(Himekuri.color(skyView.skyState?.group ?: SkyGroup.CLEAR))
+        Himekuri.disc(skyView.skyState?.discColor ?: Himekuri.color(SkyGroup.CLOUDY))
     )).apply {
         setLayerSize(0, dp(220), dp(220))
         setLayerGravity(0, Gravity.CENTER)
@@ -3861,7 +3874,8 @@ class MainActivity : Activity() {
         }
         val dayness = daynessAt(minutes, sunriseMin, sunsetMin)
         val warm = warmAt(minutes, sunriseMin, sunsetMin)
-        val w = skyWeather(today)
+        val hour = nowHourTokyo()
+        val w = skyWeather(today?.hours?.minByOrNull { kotlin.math.abs(it.hour - hour) })
         // The preview's scene follows its chosen time of day, not
         // the wall clock (v0.1.41): 昼 is the light scene and 夜 the
         // dark one whatever the device's mode or the real hour is.

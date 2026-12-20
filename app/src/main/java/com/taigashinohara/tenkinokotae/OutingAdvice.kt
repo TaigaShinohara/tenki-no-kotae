@@ -153,3 +153,17 @@ fun outingAdvice(
         comparisonPhrase = comparisonPhrase, comparisonDiff = comparisonDiff
     )
 }
+
+/** The disc shows one forecast hour. Clothing and gear still cover the whole decision window. */
+internal fun Forecast.discHour(date: LocalDate, hours: OutingHours, now: LocalDateTime): HourEntry? {
+    val time = maxOf(date.atTime(hours.start, 0), now)
+    val day = day(time.toLocalDate().toString()) ?: return null
+    return day.hour(time.hour) ?: day.hours.minByOrNull { kotlin.math.abs(it.hour - time.hour) }
+}
+
+/** Match the rain streaks when the provider reports precipitation with a dry or missing code. */
+internal fun HourEntry.discCode(): Int = when {
+    skyGroupForCode(weatherCode) in setOf(SkyGroup.SNOW, SkyGroup.THUNDER, SkyGroup.RAIN) -> weatherCode
+    precip >= 0.1 -> 61
+    else -> weatherCode
+}
