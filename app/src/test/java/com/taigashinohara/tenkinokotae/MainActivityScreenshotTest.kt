@@ -1,6 +1,7 @@
 package com.taigashinohara.tenkinokotae
 
 import android.os.Looper
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -104,6 +105,8 @@ class MainActivityScreenshotTest {
         )
         assertNotNull(ScreenshotSupport.findByText(decor, "日傘を持って"))
         assertNotNull(ScreenshotSupport.findByText(decor, "日傘"))
+        val sunscreen = decor.findViewWithTag<android.view.View>("answer/sunscreen")
+        assertEquals("日焼け止め、必須", sunscreen.contentDescription.toString())
         val title = decor.findViewWithTag<android.widget.TextView>("home-headline")
         assertTrue(title is VerticalCaption)
         val sky = ScreenshotSupport.allViews(decor).filterIsInstance<SkyView>().single()
@@ -164,7 +167,7 @@ class MainActivityScreenshotTest {
         // holds today and tomorrow ahead, so the list counts two).
         assertNotNull(
             "detail should show the hourly strip",
-            ScreenshotSupport.findByText(decor, "これからの時間ごと予報")
+            ScreenshotSupport.findByText(decor, "これからの予報")
         )
         assertNotNull(
             "detail should show the daily list",
@@ -174,6 +177,7 @@ class MainActivityScreenshotTest {
             "the strip should open at the current hour",
             ScreenshotSupport.findByText(decor, "現在")
         )
+        assertTrue(requireNotNull(ScreenshotSupport.findByText(decor, "気圧")).isAccessibilityHeading)
         capture(activity, "detail.png")
         // This app's own figures live in the くわしく fold now.
         val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
@@ -216,6 +220,10 @@ class MainActivityScreenshotTest {
             "settings should show the 地点 section",
             ScreenshotSupport.findByText(activity.window.decorView, "地点")
         )
+        val decor = activity.window.decorView
+        val heading = requireNotNull(ScreenshotSupport.findByText(decor, "服装の目安"))
+        assertTrue(heading.isAccessibilityHeading)
+        assertTrue(ScreenshotSupport.allViews(decor).none { it.contentDescription == heading.text })
         capture(activity, "settings.png")
     }
 

@@ -120,12 +120,11 @@ object ScreenshotSupport {
     )
 
     /**
-     * The longest-text day (v0.1.44): every answer card carries its
-     * longest pattern at once, for the card-fit tests.
+     * Long clothing and pressure advice together for the card-fit tests.
      * - clothing rank 3 (daytime apparent average ≈ 16.0): the chip
      *   「トレーナー／薄手ニット＋ライトアウター」, the longest
      *   answer Rules can emit (19 chars);
-     * - UV 9.2: the sunscreen chip 「必須＋帽子か日傘も」;
+     * - UV 9.2: the umbrella row already recommends a parasol;
      * - pressure in free fall (1030 -> 1004.7, a 6.6 hPa drop over
      *   every 6 h window): Rules level 2 — the state 「急降下」,
      *   the longest note 「頭痛・だるさが出やすいかも」, and the
@@ -319,7 +318,7 @@ object ScreenshotSupport {
 
     fun seedLongestCache(context: Context) = seedCache(context, longestCacheJson())
 
-    private fun seedCache(context: Context, json: String) {
+    fun seedCache(context: Context, json: String) {
         val prefs = context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
         prefs.edit()
             .putString("cache_大阪", json)

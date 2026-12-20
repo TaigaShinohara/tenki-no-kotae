@@ -1469,7 +1469,8 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, dp(6))
             tag = "answer/$key"
             isFocusable = true
-            contentDescription = listOf(label, answer, note).filter { it.isNotEmpty() }.joinToString("、")
+            contentDescription = listOfNotNull(label.takeUnless { answer.startsWith(it) }, answer, note)
+                .filter { it.isNotEmpty() }.joinToString("、")
         }
         val iv = IconView(this, icon, if (quiet) sub else accent).apply {
             if (quiet) alpha = 0.86f
@@ -1639,30 +1640,10 @@ class MainActivity : Activity() {
     /** Detail's AI explanation card holder: the card and its body text. */
     private class ExplainCard(val root: LinearLayout, val body: TextView)
 
-    /**
-     * The 「端末AIの解説」 card (v0.1.52): the forecast blocks' own
-     * head pattern (icon + bold sub title) with the source pill at
-     * the right, and a body that opens as 生成中 — the card only
-     * joins the screen when an explanation is cached or plausibly
-     * on its way (see showDetail), and [loadAiExplanation] removes
-     * it again when the day cannot be written.
-     */
+    /** The heading identifies the source, so only Home needs a separate AI badge. */
     private fun aiExplainCard(): ExplainCard {
         val card = paperSection(12)
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val iv = IconView(this, IconKind.CHART, sub)
-        iv.contentDescription = "端末AIの解説"
-        head.addView(iv, LinearLayout.LayoutParams(dp(18), dp(18)))
-        head.addView(TextView(this).apply {
-            text = "端末AIの解説"; textSize = 13f
-            setTypeface(null, Typeface.BOLD); setTextColor(sub)
-            setPadding(dp(6), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(aiBadge())
-        card.addView(head)
+        card.addView(sectionHeading(IconKind.CHART, "端末AIの解説"))
         val body = TextView(this).apply {
             text = "生成中…"
             textSize = 15f; setTextColor(sub)
@@ -2158,6 +2139,7 @@ class MainActivity : Activity() {
         val rainTiming = umb?.takeIf { it.level != Rules.UmbrellaLevel.NONE }?.note.orEmpty()
         val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
             .replace(" ＋ ", "＋")
+            .let { if (showParasol) it.removeSuffix("＋帽子か日傘も") else it }
         val noSunscreen = advice.uvMax?.let { it < 3.0 } == true
         val umbrellaLabel = if (advice.remainingTrip) "帰宅までの傘" else "傘"
         val umbrellaAnswer = when {
@@ -2579,22 +2561,25 @@ class MainActivity : Activity() {
         return b
     }
 
-    /** A forecast block's title row: small icon + bold sub label (the pressure card's head pattern). */
-    private fun cardTitle(card: LinearLayout, icon: IconKind, text: String) {
-        val head = LinearLayout(this).apply {
+    /** A single spoken heading. The adjacent mark repeats the label visually. */
+    private fun sectionHeading(icon: IconKind?, title: String): LinearLayout =
+        LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            if (icon != null) {
+                addView(IconView(this@MainActivity, icon, vermilion).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 16f
+                useMincho()
+                setTextColor(ink)
+                if (icon != null) setPadding(dp(8), 0, 0, 0)
+                if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        val iv = IconView(this, icon, vermilion)
-        iv.contentDescription = text
-        head.addView(iv, LinearLayout.LayoutParams(dp(18), dp(18)))
-        head.addView(TextView(this).apply {
-            this.text = text; textSize = 16f
-            useMincho(); setTextColor(sub)
-            setPadding(dp(6), 0, 0, 0)
-        })
-        card.addView(head)
-    }
 
     /** Hours from the current hour through the end of tomorrow, for the detail strip. */
     private fun upcomingHours(f: Forecast): List<Pair<DayForecast, HourEntry>> {
@@ -2826,10 +2811,10 @@ class MainActivity : Activity() {
             }.orEmpty()
         } else emptyList()
         val stripHours = if (selectedDayHours.isNotEmpty()) selectedDayHours else upcomingHours(f)
-        val stripTitle = if (selectedDayHours.isNotEmpty()) "明日の時間ごと予報" else "これからの時間ごと予報"
+        val stripTitle = if (selectedDayHours.isNotEmpty()) "明日の時間別予報" else "これからの予報"
         if (stripHours.isNotEmpty()) {
             val stripCard = paperSection(0).apply { background = null }
-            cardTitle(stripCard, IconKind.CLOCK, stripTitle)
+            stripCard.addView(sectionHeading(IconKind.CLOCK, stripTitle))
             stripCard.addView(hourlyStrip(stripHours, showNow = selectedDayHours.isEmpty()))
             col.addView(stripCard)
         }
@@ -2839,7 +2824,7 @@ class MainActivity : Activity() {
         val dailyDays = upcomingDays(f)
         if (dailyDays.isNotEmpty()) {
             val dailyCard = paperSection(12)
-            cardTitle(dailyCard, IconKind.CALENDAR, "${dailyDays.size}日間の予報")
+            dailyCard.addView(sectionHeading(IconKind.CALENDAR, "${dailyDays.size}日間の予報"))
             for (day in dailyDays) dailyCard.addView(dailyRow(day))
             col.addView(dailyCard)
         }
@@ -2903,7 +2888,7 @@ class MainActivity : Activity() {
         // ---- 体感温度と降水カード (v0.1.47): the day's shape — feel line +
         // rain bars — as its own block, out of the hero card ----
         val rainCard = paperSection(12)
-        cardTitle(rainCard, IconKind.CLOUD_RAIN, "体感温度と降水")
+        rainCard.addView(sectionHeading(IconKind.CLOUD_RAIN, "体感温度と降水"))
         rainCard.addView(TextView(this).apply {
             text = series.legend(largeType = fontScale() >= 1.3f)
             textSize = 13f; setTextColor(sub)
@@ -2928,21 +2913,11 @@ class MainActivity : Activity() {
 
         // ---- 気圧カード: current value + sparkline + one line ----
         val presCard = paperSection(12)
-        val presHead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        // Same state-driven picture as Home's pressure card (v0.1.10;
-        // it was fixed to PRESSURE_FALL, so a gently-falling or
-        // near-level day still wore the mid-strength arrow here).
-        val presIv = IconView(this, pressureIcon(pres), sub)
-        presIv.contentDescription = "気圧"
-        presHead.addView(presIv, LinearLayout.LayoutParams(dp(18), dp(18)))
-        presHead.addView(TextView(this).apply {
-            text = "気圧"; textSize = 13f
-            setTypeface(null, Typeface.BOLD); setTextColor(sub)
-            setPadding(dp(6), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val pressureTitle = sectionHeading(pressureIcon(pres), "気圧")
+        val presHead = if (fontScale() >= 1.5f) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(pressureTitle)
+        } else pressureTitle
         if (cur != null) {
             presHead.addView(TextView(this).apply {
                 text = measured(cur.pressure, " hPa")
@@ -3084,7 +3059,7 @@ class MainActivity : Activity() {
 
         fun legend(largeType: Boolean = false): String = buildString {
             val separator = if (largeType) "\n" else "　"
-            append(if (warmest == null) "体感温度は全時間未取得" else "線＝体感温度（℃）")
+            append(if (warmest == null) "体感温度は未取得" else "線＝体感（℃）")
             append('\n')
             if (peakRain == null) {
                 append("×＝降水データ未取得（全時間）")
@@ -3349,30 +3324,8 @@ class MainActivity : Activity() {
         body: LinearLayout.() -> Unit
     ): LinearLayout {
         val card = paperSection(topMarginDp)
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val iv = IconView(this, icon, vermilion)
-        iv.contentDescription = title
-        head.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
-        head.addView(TextView(this).apply {
-            text = title
-            textSize = 16f
-            setTextColor(ink)
-            useMincho()
-            setPadding(dp(8), 0, 0, 0)
-        })
-        card.addView(head)
-        if (desc != null) {
-            card.addView(TextView(this).apply {
-                text = desc
-                textSize = 13f
-                setTextColor(sub)
-                setPadding(0, dp(4), 0, 0)
-                lineHeight = dp(20)
-            })
-        }
+        card.addView(sectionHeading(icon, title))
+        if (desc != null) card.addView(sectionDesc(desc))
         val contentWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(12), 0, 0)
@@ -3478,10 +3431,10 @@ class MainActivity : Activity() {
         })
 
         val feelValues = listOf(1, 0, -1)
-        col.addView(settingsSectionCard("体感の感じ方", IconKind.SHIRT_LONG, "寒がり＝1枚厚く／暑がり＝1枚薄く") {
+        col.addView(settingsSectionCard("服装の目安", IconKind.SHIRT_LONG, "寒がりは厚め、暑がりは薄め") {
             addView(segmentedControl(
                 listOf("寒がり", "ふつう", "暑がり"),
-                feelValues.indexOf(feelOffset()).coerceAtLeast(0), "体感の感じ方"
+                feelValues.indexOf(feelOffset()).coerceAtLeast(0), "服装の目安"
             ) { i ->
                 prefs.edit().putInt("feel", feelValues[i]).apply()
                 TenkiWidgetProvider.requestUpdate(this@MainActivity)
@@ -3490,7 +3443,7 @@ class MainActivity : Activity() {
         })
 
         val sensValues = listOf(0, 1, 2)
-        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感＝早めに／弱い＝大きな下がりだけ") {
+        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感にすると小さな低下も表示") {
             addView(segmentedControl(
                 listOf("弱い", "ふつう", "敏感"),
                 sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
@@ -3614,7 +3567,7 @@ class MainActivity : Activity() {
         col.addView(settingsSectionCard(
             "端末AI",
             IconKind.CHART,
-            "使える端末では、ホームに「今日のひとこと」、数値タブに詳しい解説が出ます"
+            "ホームにひとこと、数値に詳しい解説を表示"
         ) {
             addView(aiStatusText)
             val diagFold = disclosure("設定・診断") {
@@ -3743,20 +3696,10 @@ class MainActivity : Activity() {
 
         // ---- slot controls ----
         val col = column().apply { setPadding(dp(20), dp(12), dp(20), dp(24)) }
-        fun label(text: String) {
-            col.addView(TextView(this).apply {
-                this.text = text
-                textSize = 16f; setTextColor(ink)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(24), 0, 0)
-            })
-        }
-        fun control(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-            col.addView(sectionCard(segmentedControl(labels, selected, onSelect = onSelect)))
-        }
-
-        /** 項目が多いときは [perRow] 個ずつに分け、1枚のカードに積む。 */
-        fun controlRows(labels: List<String>, perRow: Int, selected: Int, onSelect: (Int) -> Unit) {
+        fun control(
+            title: String, labels: List<String>, selected: Int, perRow: Int = labels.size,
+            onSelect: (Int) -> Unit
+        ) {
             val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             labels.chunked(perRow).forEachIndexed { row, part ->
                 val start = row * perRow
@@ -3767,35 +3710,32 @@ class MainActivity : Activity() {
                     ).apply { if (row > 0) topMargin = dp(8) }
                 )
             }
-            col.addView(sectionCard(rows))
+            col.addView(paperSection(if (col.childCount == 0) 0 else 12).apply {
+                addView(sectionHeading(null, title))
+                addView(rows, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12) })
+            })
         }
 
-        label("空の時刻")
-        control(listOf("現在", "昼", "夕方", "夜"), testSky) {
+        control("空の時刻", listOf("現在", "昼", "夕方", "夜"), testSky) {
             testSky = it; showPersonTest()
         }
 
-        label("服装")
-        col.addView(sectionDesc("暑い日の服から寒い日の服の順"))
-        controlRows(
-            listOf("自動", "半袖T", "長袖シャツ", "カーディガン", "薄手アウター", "コート", "冬コート", "ダウン"),
-            2, testOutfit + 1
+        control("服装", listOf("自動", "半袖T", "長袖シャツ", "カーディガン", "薄手アウター", "コート", "冬コート", "ダウン"),
+            testOutfit + 1, perRow = 2
         ) { testOutfit = it - 1; showPersonTest() }
 
-        label("頭")
-        controlRows(listOf("自動", "なし", "帽子", "ニット帽"), 2, testHead + 1) {
+        control("頭", listOf("自動", "なし", "帽子", "ニット帽"), testHead + 1, perRow = 2) {
             testHead = it - 1; showPersonTest()
         }
 
-        label("首")
-        controlRows(listOf("自動", "なし", "マフラー"), 2, testNeck + 1) {
+        control("首", listOf("自動", "なし", "マフラー"), testNeck + 1, perRow = 2) {
             testNeck = it - 1; showPersonTest()
         }
 
-        label("持ち物")
-        controlRows(
-            listOf("自動", "なし", "傘", "折りたたみ", "日傘"),
-            2, testHeld + 1
+        control("持ち物", listOf("自動", "なし", "傘", "折りたたみ", "日傘"),
+            testHeld + 1, perRow = 2
         ) { testHeld = it - 1; showPersonTest() }
 
         val back = primaryButton("設定にもどる") { showScreen(2) }
@@ -4011,28 +3951,10 @@ class MainActivity : Activity() {
         return card
     }
 
-    private fun sectionLabel(text: String, icon: IconKind): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(24), 0, 0)
-        }
-        val iv = IconView(this, icon, ink)
-        iv.contentDescription = text
-        row.addView(iv, LinearLayout.LayoutParams(dp(20), dp(20)))
-        row.addView(TextView(this).apply {
-            this.text = text
-            textSize = 16f; setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(8), 0, 0, 0)
-        })
-        return row
-    }
-
     private fun sectionDesc(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 13f; setTextColor(sub)
         setPadding(0, dp(4), 0, 0)
-        lineHeight = dp(21)
+        setLineSpacing(0f, 1.15f)
     }
 }
