@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -64,104 +63,17 @@ fun weatherWordForCode(code: Int): String = when (skyGroupForCode(code)) {
 }
 
 /**
- * 生きている空 (v0.1.9): the background of every screen is the sky of
- * the selected place, right now — a slow animation driven only by data
- * the app already fetched (today's weather code / precipitation and
- * sunrise / sunset) plus the current time. No new data source.
- *
- * What the sky says before any text is read:
- * - the gradient's phase (dawn / day / dusk / night) comes from the
- *   time of day, anchored on today's sunrise / sunset;
- * - the sun and the moon travel a small arc in the upper right;
- * - clouds drift — their amount and darkness follow the current
- *   hour's weather code; rain falls as quiet streaks, snow as slow
- *   flakes, fog as drifting bands, stars appear on clear nights.
- *
- * Motion discipline (ART_DIRECTION §6): everything is slow — clouds
- * cross the screen in minutes, rain/snow fall gently, nothing blinks
- * or flashes (thunder is drawn as dark clouds + rain, never lightning).
- * The frame loop runs only while the Activity is resumed and this
- * view is visible and its window focused, at the display's vsync
- * rate (v0.1.39); when the system asks for reduced motion (animator
- * duration scale 0 / animators disabled), battery saver is on, or
- * the user turns 空の動き off in Settings, the sky is a still
- * picture of the same state.
- *
- * Contrast discipline (ART_DIRECTION §3 v0.1.9 追記): every sky color
- * and overlay alpha in here and in MainActivity.skyStops was verified
- * by a numerical scan over all 7 day bands x light/dark x the full
- * phase grid, assuming worst-case overlaps (a glyph sitting exactly
- * on a glow peak or under two stacked clouds). Text never drops below
- * its gate in any sky state. That is why the dark-mode sun and moon
- * are soft glows rather than bright discs: a bright disc behind the
- * conclusion's accent text would break the 3:1 gate, and the gate
- * wins over the picture.
- *
- * v0.1.10 (visual-calm pass, docs/INFO_REVIEW_v0.1.10.md): the sky
- * itself stays, but its presence *behind the glass cards* was tuned
- * down — clouds ride a narrower, fainter band, rain falls slower
- * and thinner, fog and stars keep to the open sky — so the moving
- * layer competes less with the text layer. The contrast scan was
- * re-run for the new constants (all gates still pass; the margins
- * behind glass improved).
- *
- * v0.1.39 (the sky breathes, docs/FEATURE_v0.1.39.md): the user's
- * ask — "天気はアニメーションにしたい。リアルでヌルヌル動く雨や、
- * 日差しなどを目指して". Three changes, all inside the discipline
- * above:
- * - the frame loop posts at the display's own vsync instead of the
- *   old ~30 fps cap (rain at 470-760 dp/s stepped visibly at
- *   30 fps; smoothness is a frame-rate property, not a speed one).
- *   Battery is guarded by the gates around the loop — resumed,
- *   shown, window-focused — plus the still-picture fallbacks, not
- *   by starving the rate.
- * - every moving element is now a pure function of the single
- *   animation clock [animTimeSec]: rain and snow positions are
- *   computed from seeds in onDraw (they used to be mutated
- *   incrementally), so a frame is fully determined by
- *   (skyState, animTimeSec) and the screenshot tests can pin the
- *   clock to render exact frames.
- * - new quiet motions, each capped at or below the scanned static
- *   values so the contrast scan's worst case still bounds every
- *   animated frame: the sun/moon glow breathes on a 7 s swell
- *   (factor 0.90..1.0, 1.0 at t=0), stars twinkle on slow
- *   per-star cosine swells (period ~6-13 s, factor down to
- *   0.4..0.7, 1.0 at t=0 — a swell, never a blink: no switching,
- *   no flash, and thunder still draws no lightning), and rain
- *   streaks fade in at the top and out near the ground instead of
- *   popping at the wrap. The app setting 空の動き (default on)
- *   joins the reduced-motion / battery-saver fallbacks: off means
- *   the v0.1.38 still picture of the same state.
- *
- * v0.1.41 (the scene is the sky's own, docs/FEATURE_v0.1.41.md):
- * the light/dark choice left the device's uiMode behind. On a
- * dark-mode phone the old binding painted a midnight sky at 14:29
- * (the user's real-device screenshot); now State.sceneDark — a
- * continuous 0..1 driven by dayness — blends every particle
- * color and alpha between the two scenes' scanned values, so at
- * the endpoints the picture is exactly the v0.1.40 one and in
- * between it is a true twilight, never a jump.
+ * The weather disc behind 今日の人 uses the selected forecast and the local
+ * day/night phase. The single animation clock drives clouds, fog, rain,
+ * snow, stars and sunlight. Motion stops when hidden, when disabled in
+ * settings or by the system, and during battery saver.
  */
 class SkyView(ctx: Context) : View(ctx) {
 
-    /**
-     * Everything the sky needs, computed by MainActivity from the
-     * forecast model. [top]/[mid]/[bot] are the phase-adjusted
-     * gradient stops (opaque). [glowColor] is the ambient tint glow
-     * behind the conclusion, alpha included. [sceneDark] is the
-     * scene's darkness (v0.1.41): 0 = the light scene, 1 = the dark
-     * scene, driven by the phase (dayness) and the weather cast —
-     * never by the device's dark-mode setting. The gradient stops
-     * arrive already blended by it; the particle layers below blend
-     * their own colors and alphas by it here, so the whole sky
-     * crosses dawn / dusk continuously.
-     */
+    /** The clock controls light and dusk warmth independently of the selected forecast. */
     class State(
-        val top: Int,
-        val mid: Int,
-        val bot: Int,
         val sceneDark: Float,
-        val glowColor: Int,
+        val warmth: Float,
         val sunriseMin: Int,
         val sunsetMin: Int,
         val dayness: Float,
@@ -169,7 +81,8 @@ class SkyView(ctx: Context) : View(ctx) {
         val cloudDark: Float,
         val rainLevel: Int,
         val snow: Boolean,
-        val fog: Boolean
+        val fog: Boolean,
+        val group: SkyGroup?
     )
 
     var skyState: State? = null
@@ -496,6 +409,13 @@ class SkyView(ctx: Context) : View(ctx) {
 
     // ---------- drawing ----------
 
+    private val circle = android.graphics.Path()
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        circle.reset()
+        circle.addCircle(w / 2f, h / 2f, minOf(w, h) / 2f, android.graphics.Path.Direction.CW)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val st = skyState ?: return
@@ -504,23 +424,12 @@ class SkyView(ctx: Context) : View(ctx) {
         if (w <= 0f || h <= 0f) return
         val d = resources.displayMetrics.density
 
-        // 1) Phase gradient.
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(st.top, st.mid, st.bot),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
-
-        // 2) Ambient tint glow behind the conclusion (the v0.1.6 main
-        // light, kept as the sky's ambient light).
-        canvas.drawCircle(
-            w * 0.30f, h * 0.17f, 230f * d,
-            radialPaint(w * 0.30f, h * 0.17f, 230f * d, st.glowColor)
-        )
+        canvas.save()
+        canvas.clipPath(circle)
+        val base = Himekuri.color(st.group ?: SkyGroup.CLOUDY)
+        val tint = mix(base, 0xFFFFB184.toInt(), st.warmth * 0.45f)
+        val night = mix(0xFF41588A.toInt(), tint, 0.14f)
+        canvas.drawColor(mix(tint, night, st.sceneDark))
 
         val now = nowMinutes()
         val sunVis = smoothstep(0.10f, 0.45f, st.dayness) *
@@ -706,7 +615,7 @@ class SkyView(ctx: Context) : View(ctx) {
         if (st.snow) {
             val fp = snowPaint
             fp.color = withAlpha(
-                mix(Color.rgb(0xC7, 0xD6, 0xE2), Color.WHITE, st.sceneDark), 190
+                Color.WHITE, 230
             )
             for (f in flakes) {
                 val fx = f.seedX * w + sin(animTimeSec * 0.7f + f.phase) * 8f * d
@@ -714,5 +623,6 @@ class SkyView(ctx: Context) : View(ctx) {
                 canvas.drawCircle(fx, fy, f.rDp * d, fp)
             }
         }
+        canvas.restore()
     }
 }

@@ -39,7 +39,7 @@
             android:includeFontPadding="false"
             android:textColor="#F5F1EA"
             android:textSize="16sp"
-            android:textStyle="bold" />
+            android:fontFamily="@font/noto_serif_jp_bold" />
 
         <TextView
             android:id="@+id/widget_answers"

@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.view.Gravity
@@ -56,23 +55,8 @@ private const val DIALOG_ERROR_TEXT = 0xFFA62626.toInt()
 internal fun showOutingHoursPicker(context: Context, current: OutingHours, save: (OutingHours) -> Unit) {
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
-    fun dialogSurfaceBg(): LayerDrawable {
-        val edge = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xE6FFFFFF.toInt(), 0x66FFFFFF.toInt())
-        ).apply { cornerRadius = dp(28).toFloat() }
-        val fill = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFFF5F9FF.toInt(), 0xFFE8F1FC.toInt())
-        ).apply { cornerRadius = dp(27).toFloat() }
-        return LayerDrawable(arrayOf(edge, fill)).apply {
-            val inset = dp(1)
-            setLayerInset(1, inset, inset, inset, inset)
-        }
-    }
-
     fun fieldCardBg(): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(16).toFloat()
+        cornerRadius = dp(7).toFloat()
         setColor(0xD9FFFFFF.toInt())
         setStroke(dp(1), 0x261E2C5F)
     }
@@ -81,13 +65,13 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         val normal = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0xFF24346E.toInt(), 0xFF192550.toInt())
-        ).apply { cornerRadius = dp(24).toFloat() }
+        ).apply { cornerRadius = dp(9).toFloat() }
         val pressed = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0xFF1C2959.toInt(), 0xFF131D40.toInt())
-        ).apply { cornerRadius = dp(24).toFloat() }
+        ).apply { cornerRadius = dp(9).toFloat() }
         val disabled = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
+            cornerRadius = dp(9).toFloat()
             setColor(0x4D1E2C5F)
         }
         return StateListDrawable().apply {
@@ -99,12 +83,12 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
 
     fun secondaryPillBg(): StateListDrawable {
         val normal = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
+            cornerRadius = dp(9).toFloat()
             setColor(0xB3FFFFFF.toInt())
             setStroke(dp(1), 0x331E2C5F)
         }
         val pressed = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
+            cornerRadius = dp(9).toFloat()
             setColor(0x261E2C5F)
             setStroke(dp(1), 0x4D1E2C5F)
         }
@@ -116,14 +100,14 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
 
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = dialogSurfaceBg()
+        background = Himekuri.surface(::dp)
         setPadding(dp(22), dp(22), dp(22), dp(20))
     }
 
     root.addView(TextView(context).apply {
         text = "外出する時間"
         textSize = 18f
-        setTypeface(null, Typeface.BOLD)
+        useMincho()
         setTextColor(DIALOG_INK_NAVY)
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     })
@@ -166,7 +150,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
                     gravity = Gravity.CENTER_VERTICAL
                     minHeight = dp(48)
                     setPadding(dp(20), dp(12), dp(20), dp(12))
-                    setBackgroundColor(0xFFF5F9FF.toInt())
+                    setBackgroundColor(Himekuri.PAPER)
                 }
                 tv.text = getItem(position)
                 return tv
@@ -183,7 +167,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         row.addView(TextView(context).apply {
             text = label
             textSize = 15f
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             setTextColor(DIALOG_SUB_NAVY)
             labelFor = spinner.id
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -228,7 +212,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         text = "キャンセル"
         textSize = 15f
         isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
+        useMincho()
         setTextColor(DIALOG_SUB_NAVY)
         background = secondaryPillBg()
         minHeight = dp(48)
@@ -240,7 +224,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         text = "保存"
         textSize = 15f
         isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
+        useMincho()
         setTextColor(Color.WHITE)
         background = primaryPillBg()
         minHeight = dp(48)

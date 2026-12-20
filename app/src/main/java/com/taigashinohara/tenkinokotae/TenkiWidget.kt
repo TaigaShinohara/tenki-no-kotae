@@ -298,7 +298,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     val mood = figure.mood.description
                     views.setContentDescription(R.id.widget_person,
                         if (mood.isEmpty()) description else "$description、$mood")
-                    views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure))
+                    views.setImageViewBitmap(R.id.widget_person, personBitmap(context, figure, data.weatherCode))
                 }
             }
             val outingDate = data?.outingDate?.toString()
@@ -320,9 +320,12 @@ class TenkiWidgetProvider : AppWidgetProvider() {
          * [PersonComposer] routine renders into a Bitmap instead —
          * one composition, two hosts, never a second implementation.
          */
-        private fun personBitmap(context: Context, spec: PersonSpec): Bitmap {
+        private fun personBitmap(context: Context, spec: PersonSpec, code: Int): Bitmap {
             val bmp = Bitmap.createBitmap(192, 384, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
+            val disc = Himekuri.disc(if (code < 0) 0xFFC9D4DC.toInt() else Himekuri.color(skyGroupForCode(code)))
+            disc.setBounds(0, 74, 192, 266)
+            disc.draw(canvas)
             PersonComposer.draw(canvas, context, DressUp.load(context).wear(spec), 0f, 0f, 192f, 384f)
             return bmp
         }

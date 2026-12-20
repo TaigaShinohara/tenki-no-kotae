@@ -77,50 +77,21 @@ internal data class DressUp(
     }
 }
 
-/** 着せ替え画面。[weather] はホームの人物と同じ判定、[sky] は同じ空の色（上から下）。 */
-internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
+/** 着せ替え画面。[weather] はホームの人物と同じ判定、[sky] は天気の円の色。 */
+internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int) {
     val inkNavy = 0xFF1E2C5F.toInt()
     val subNavy = 0xFF2E3C72.toInt()
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
-
-    fun dialogSurfaceBg(): LayerDrawable {
-        val edge = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xE6FFFFFF.toInt(), 0x66FFFFFF.toInt())
-        ).apply { cornerRadius = dp(28).toFloat() }
-        val fill = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFFF5F9FF.toInt(), 0xFFE8F1FC.toInt())
-        ).apply { cornerRadius = dp(27).toFloat() }
-        return LayerDrawable(arrayOf(edge, fill)).apply {
-            val inset = dp(1)
-            setLayerInset(1, inset, inset, inset, inset)
-        }
-    }
-
-    fun previewFrameBg(): LayerDrawable {
-        val rim = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xCCFFFFFF.toInt(), 0x331E2C5F)
-        ).apply { cornerRadius = dp(20).toFloat() }
-        val skyFill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sky).apply {
-            cornerRadius = dp(19).toFloat()
-        }
-        return LayerDrawable(arrayOf(rim, skyFill)).apply {
-            val inset = dp(1)
-            setLayerInset(1, inset, inset, inset, inset)
-        }
-    }
 
     fun closePillBg(): StateListDrawable {
         val normal = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0xFF24346E.toInt(), 0xFF192550.toInt())
-        ).apply { cornerRadius = dp(24).toFloat() }
+        ).apply { cornerRadius = dp(9).toFloat() }
         val pressed = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0xFF1C2959.toInt(), 0xFF131D40.toInt())
-        ).apply { cornerRadius = dp(24).toFloat() }
+        ).apply { cornerRadius = dp(9).toFloat() }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), normal)
@@ -130,14 +101,14 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     var selection = DressUp.load(context)
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = dialogSurfaceBg()
+        background = Himekuri.surface(::dp)
         setPadding(dp(18), dp(20), dp(18), dp(18))
     }
 
     root.addView(TextView(context).apply {
         text = "着せ替え"
         textSize = 18f
-        setTypeface(null, Typeface.BOLD)
+        useMincho()
         setTextColor(inkNavy)
         setPadding(dp(4), 0, dp(4), dp(12))
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
@@ -149,7 +120,10 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
     val screenDp = context.resources.displayMetrics.run { heightPixels / density }
     val personH = (screenDp * 0.22f).roundToInt().coerceIn(120, 170)
     root.addView(FrameLayout(context).apply {
-        background = previewFrameBg()
+        background = LayerDrawable(arrayOf(Himekuri.disc(sky))).apply {
+            setLayerSize(0, dp(personH), dp(personH))
+            setLayerGravity(0, Gravity.CENTER)
+        }
         setPadding(0, dp(8), 0, dp(8))
         addView(preview, FrameLayout.LayoutParams(
             dp((personH * 0.66f).roundToInt()),
@@ -177,7 +151,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
         col.addView(TextView(context).apply {
             text = title
             textSize = 13f
-            setTypeface(null, Typeface.BOLD)
+            useMincho()
             setTextColor(subNavy)
             setPadding(dp(4), dp(16), 0, dp(8))
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
@@ -215,10 +189,10 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
                 tile.isSelected = on
                 labelView.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
                 tile.background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
+                    cornerRadius = dp(7).toFloat()
                     if (on) {
                         setColor(0xEBFFFFFF.toInt())
-                        setStroke(dp(3), inkNavy)
+                        setStroke(dp(3), Himekuri.SEAL)
                     } else {
                         setColor(0xB8FFFFFF.toInt())
                         setStroke(dp(1), 0x261E2C5F)
@@ -258,7 +232,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: IntArray) {
         text = "閉じる"
         textSize = 15f
         isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
+        useMincho()
         setTextColor(Color.WHITE)
         background = closePillBg()
         minHeight = dp(48)
