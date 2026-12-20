@@ -35,6 +35,9 @@ class WidgetForecastTest {
         val tomorrow = WidgetSnapshot.load(app, at(date.plusDays(1), "07:30"))!!
         assertEquals(date, yesterday.outingDate) // The widget still shows today after 19:00.
         assertEquals(date.plusDays(1), tomorrow.outingDate)
+        assertEquals(19, yesterday.forecastHour)
+        val beforeDeparture = WidgetSnapshot.load(app, at(date.plusDays(1), "05:30"))!!
+        assertEquals(7, beforeDeparture.forecastHour)
         assertEquals(fetchedAt, tomorrow.updatedAt)
         assertNull(WidgetSnapshot.load(app, fetchedAt + ForecastStore.EXPIRY_MS))
         prefs.edit().putString("city", "札幌").apply()

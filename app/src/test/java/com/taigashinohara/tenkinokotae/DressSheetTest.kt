@@ -55,13 +55,13 @@ class DressSheetTest {
         }
     }
 
-    private fun dialog(name: String, json: String, saved: DressUp) {
+    private fun dialog(name: String, json: String, saved: DressUp, night: Boolean = false) {
         val app = RuntimeEnvironment.getApplication()
         androidx.startup.AppInitializer.getInstance(app)
             .initializeComponent(androidx.work.WorkManagerInitializer::class.java)
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-        ScreenshotSupport.repinClock()
-        val now = ScreenshotSupport.fixedNowMillis()
+        if (night) ScreenshotSupport.repinNightClock() else ScreenshotSupport.repinClock()
+        val now = if (night) ScreenshotSupport.fixedNightMillis() else ScreenshotSupport.fixedNowMillis()
         ForecastStore.save(ForecastStore.preferences(app), Cities.list.first(), ForecastSource.PRIMARY, json, now, now)
         saved.save(app)
         val activity = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -77,6 +77,12 @@ class DressSheetTest {
         val shown = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().window!!.decorView
         write("dialog_$name.png", ScreenshotSupport.drawToBitmap(shown))
         val scroll = ScreenshotSupport.findByContentDescription(shown, "マフラー、なし")!!.parent.parent.parent as android.widget.ScrollView
+        check(scroll.height > 0)
+        if (night) {
+            check(ScreenshotSupport.findByText(shown, "着せ替え")!!.currentTextColor == Himekuri.PAPER)
+            val preview = ScreenshotSupport.findByContentDescription(shown, "ホームの今日の人のプレビュー")!!
+            check((preview.parent as android.view.View).width == scroll.width)
+        }
         scroll.scrollTo(0, 100000)
         write("dialog_${name}_bottom.png", ScreenshotSupport.drawToBitmap(shown))
     }
@@ -88,4 +94,12 @@ class DressSheetTest {
     @Test
     @Config(qualifiers = "ja-w320dp-h640dp-xhdpi")
     fun dialogOnASmallSnowyScreen() = dialog("snow", ScreenshotSupport.snowCacheJson(), DressUp(DressTop.STRIPE, DressScarf.MILK))
+
+    @Test
+    @Config(qualifiers = "ja-w740dp-h360dp-land-xhdpi")
+    fun dialogOnShortNightScreen() = dialog("land", ScreenshotSupport.rainCacheJson(), DressUp(), night = true)
+
+    @Test
+    @Config(qualifiers = "ja-w800dp-h1100dp-xhdpi")
+    fun dialogOnTablet() = dialog("tablet", ScreenshotSupport.sunnyCacheJson(), DressUp())
 }

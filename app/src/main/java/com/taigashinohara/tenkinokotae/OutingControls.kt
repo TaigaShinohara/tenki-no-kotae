@@ -48,23 +48,23 @@ internal fun OutingAdvice.moodSpec(pressure: Rules.PressureAdvice?): PersonSpec?
     )
 )
 
-private const val DIALOG_INK_NAVY = 0xFF1E2C5F.toInt()
-private const val DIALOG_SUB_NAVY = 0xFF2E3C72.toInt()
-private const val DIALOG_ERROR_TEXT = 0xFFA62626.toInt()
-
-internal fun showOutingHoursPicker(context: Context, current: OutingHours, save: (OutingHours) -> Unit) {
+internal fun showOutingHoursPicker(
+    context: Context, current: OutingHours, dark: Boolean = false, save: (OutingHours) -> Unit
+): AlertDialog {
+    val palette = Himekuri.DialogPalette(dark)
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
     fun fieldCardBg(): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(7).toFloat()
-        setColor(0xD9FFFFFF.toInt())
+        setColor(palette.field)
         setStroke(dp(1), 0x261E2C5F)
     }
 
     fun primaryPillBg(): StateListDrawable {
         val normal = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFF24346E.toInt(), 0xFF192550.toInt())
+            if (dark) intArrayOf(0xFF415E96.toInt(), 0xFF354F85.toInt())
+            else intArrayOf(0xFF24346E.toInt(), 0xFF192550.toInt())
         ).apply { cornerRadius = dp(9).toFloat() }
         val pressed = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
@@ -72,7 +72,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         ).apply { cornerRadius = dp(9).toFloat() }
         val disabled = GradientDrawable().apply {
             cornerRadius = dp(9).toFloat()
-            setColor(0x4D1E2C5F)
+            setColor(if (dark) 0xFF485065.toInt() else 0x4D1E2C5F)
         }
         return StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), disabled)
@@ -84,12 +84,12 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
     fun secondaryPillBg(): StateListDrawable {
         val normal = GradientDrawable().apply {
             cornerRadius = dp(9).toFloat()
-            setColor(0xB3FFFFFF.toInt())
+            setColor(palette.field)
             setStroke(dp(1), 0x331E2C5F)
         }
         val pressed = GradientDrawable().apply {
             cornerRadius = dp(9).toFloat()
-            setColor(0x261E2C5F)
+            setColor(if (dark) 0xFF40598D.toInt() else 0x261E2C5F)
             setStroke(dp(1), 0x4D1E2C5F)
         }
         return StateListDrawable().apply {
@@ -100,7 +100,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
 
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = Himekuri.surface(::dp)
+        background = palette.surface(::dp)
         setPadding(dp(22), dp(22), dp(22), dp(20))
     }
 
@@ -108,14 +108,14 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         text = "外出する時間"
         textSize = 18f
         useMincho()
-        setTextColor(DIALOG_INK_NAVY)
+        setTextColor(palette.ink)
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     })
 
     root.addView(TextView(context).apply {
         text = "帰宅が出発より早い時間なら、翌日の帰宅になります。"
         textSize = 13f
-        setTextColor(DIALOG_SUB_NAVY)
+        setTextColor(palette.sub)
         setPadding(0, dp(6), 0, dp(16))
         setLineSpacing(dp(2).toFloat(), 1f)
     })
@@ -134,7 +134,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
                 val tv = (convertView as? TextView) ?: TextView(context).apply {
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(DIALOG_INK_NAVY)
+                    setTextColor(palette.ink)
                     gravity = Gravity.END or Gravity.CENTER_VERTICAL
                     minHeight = dp(48)
                     setPadding(dp(12), dp(8), dp(26), dp(8))
@@ -146,11 +146,11 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
             override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val tv = (convertView as? TextView) ?: TextView(context).apply {
                     textSize = 16f
-                    setTextColor(DIALOG_INK_NAVY)
+                    setTextColor(palette.ink)
                     gravity = Gravity.CENTER_VERTICAL
                     minHeight = dp(48)
                     setPadding(dp(20), dp(12), dp(20), dp(12))
-                    setBackgroundColor(Himekuri.PAPER)
+                    setBackgroundColor(palette.paper)
                 }
                 tv.text = getItem(position)
                 return tv
@@ -168,7 +168,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
             text = label
             textSize = 15f
             useMincho()
-            setTextColor(DIALOG_SUB_NAVY)
+            setTextColor(palette.sub)
             labelFor = spinner.id
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -179,7 +179,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
             addView(TextView(context).apply {
                 text = "▾"
                 textSize = 14f
-                setTextColor(DIALOG_SUB_NAVY)
+                setTextColor(palette.sub)
                 setPadding(0, 0, dp(8), 0)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(
@@ -200,7 +200,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
     val helperNote = TextView(context).apply {
         text = "出発と帰宅は別の時間を選んでください"
         textSize = 13f
-        setTextColor(DIALOG_ERROR_TEXT)
+        setTextColor(palette.error)
         setPadding(dp(4), dp(10), dp(4), 0)
         visibility = View.GONE
     }
@@ -213,7 +213,7 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         textSize = 15f
         isAllCaps = false
         useMincho()
-        setTextColor(DIALOG_SUB_NAVY)
+        setTextColor(palette.sub)
         background = secondaryPillBg()
         minHeight = dp(48)
         setPadding(dp(16), 0, dp(16), 0)
@@ -266,7 +266,8 @@ internal fun showOutingHoursPicker(context: Context, current: OutingHours, save:
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply { topMargin = dp(20) })
 
-    dialog = AlertDialog.Builder(context).setView(root).create()
+    dialog = AlertDialog.Builder(context).setView(android.widget.ScrollView(context).apply { addView(root) }).create()
     dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     dialog.show()
+    return dialog
 }

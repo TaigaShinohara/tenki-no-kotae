@@ -82,8 +82,12 @@ class SkyView(ctx: Context) : View(ctx) {
         val rainLevel: Int,
         val snow: Boolean,
         val fog: Boolean,
-        val group: SkyGroup?
-    )
+        val group: SkyGroup?,
+        val forecastHour: Int? = null,
+        val month: Int = 0
+    ) {
+        val discColor = Himekuri.discColor(group, month, warmth, sceneDark)
+    }
 
     var skyState: State? = null
         set(value) {
@@ -426,10 +430,7 @@ class SkyView(ctx: Context) : View(ctx) {
 
         canvas.save()
         canvas.clipPath(circle)
-        val base = Himekuri.color(st.group ?: SkyGroup.CLOUDY)
-        val tint = mix(base, 0xFFFFB184.toInt(), st.warmth * 0.45f)
-        val night = mix(0xFF41588A.toInt(), tint, 0.14f)
-        canvas.drawColor(mix(tint, night, st.sceneDark))
+        canvas.drawColor(st.discColor)
 
         val now = nowMinutes()
         val sunVis = smoothstep(0.10f, 0.45f, st.dayness) *

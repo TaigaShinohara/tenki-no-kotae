@@ -59,8 +59,8 @@ android {
         applicationId = "com.taigashinohara.tenkinokotae"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "0.1.54"
+        versionCode = 57
+        versionName = "0.1.56"
     }
 
     signingConfigs {
