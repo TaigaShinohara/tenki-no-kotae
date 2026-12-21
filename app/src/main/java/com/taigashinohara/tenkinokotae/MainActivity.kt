@@ -2026,7 +2026,11 @@ class MainActivity : Activity() {
             }
         }
         val config = resources.configuration
-        val vertical = weatherPerson != null && fontScale() <= 1.2f &&
+        // A short vertical title frees two rows for the figure on a roomy phone,
+        // even with enlarged text. Long titles still use the horizontal layout.
+        val roomyColumn = config.screenWidthDp >= 390 && config.screenHeightDp >= 800 &&
+            fontScale() <= 1.3f && headline.big.length <= 7
+        val vertical = weatherPerson != null && (fontScale() <= 1.2f || roomyColumn) &&
             config.screenWidthDp >= 320 && config.screenHeightDp >= 600 &&
             (headline.big.length <= 7 || config.screenHeightDp >= 710)
         if (!vertical) col.addView(centered(scope, 14f, sub).apply {

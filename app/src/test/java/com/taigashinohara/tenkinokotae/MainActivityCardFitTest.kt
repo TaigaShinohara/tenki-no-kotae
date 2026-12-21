@@ -140,6 +140,17 @@ class MainActivityCardFitTest {
     }
 
     @Test
+    @Config(qualifiers = "w411dp-h918dp-420dpi")
+    fun roomyPhoneKeepsCalendarAtFontScale13() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        val activity = launch()
+        val decor = activity.window.decorView
+        assertTrue(decor.findViewWithTag<TextView>("home-headline") is VerticalCaption)
+        assertRowsFit(decor)
+        assertStackFits(activity)
+    }
+
+    @Test
     fun cards_longestTexts_fitAtFontScale13() {
         RuntimeEnvironment.setFontScale(1.3f)
         val activity = launch()
