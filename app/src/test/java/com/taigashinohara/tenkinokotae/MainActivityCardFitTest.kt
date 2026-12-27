@@ -115,7 +115,7 @@ class MainActivityCardFitTest {
             ScreenshotSupport.findByText(decor, "必須")
         )
         val headline = decor.findViewWithTag<TextView>("home-headline")
-        assertEquals("気圧 低め", headline.text.toString())
+        assertEquals("予定は軽めに", headline.text.toString())
         assertTextFits(headline, "headline")
         assertTextFits(decor.findViewWithTag(("home-subline")), "sub line")
         val note = ScreenshotSupport.findByText(decor, "頭痛・だるさが出やすいかも")

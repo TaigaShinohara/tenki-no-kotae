@@ -296,7 +296,13 @@ object ScreenshotSupport {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            if (!field.getBoolean(activity)) return
+            if (!field.getBoolean(activity)) {
+                // Whether this machine can reach the forecast servers must not change the
+                // rendered freshness line: treat the seeded cache as the settled forecast.
+                MainActivity::class.java.getDeclaredField("staleCache").apply { isAccessible = true }
+                    .setBoolean(activity, false)
+                return
+            }
             if (System.nanoTime() > deadline) {
                 println("awaitSettled: fetch still in flight after ${timeoutMs}ms; continuing")
                 return

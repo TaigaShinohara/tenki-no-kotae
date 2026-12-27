@@ -1943,11 +1943,7 @@ class MainActivity : Activity() {
         return outingAdvice(comparison, date, prefs.outingHours(), feelOffset(), comparisonBase(date, now), now)
     }
 
-    private fun comparisonBase(date: LocalDate, now: LocalDateTime): String = when {
-        date == now.toLocalDate().plusDays(1) -> "今日"
-        date < now.toLocalDate() -> "一昨日"
-        else -> "昨日"
-    }
+    private fun comparisonBase(date: LocalDate, now: LocalDateTime): String = comparisonBase(date, now.toLocalDate())
 
     /** ホームの「今日の人」の天気側の姿。予報が無ければ null。 */
     private fun homePerson(): PersonSpec? {
@@ -2005,15 +2001,10 @@ class MainActivity : Activity() {
         }
         val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
         val diffHeadline = advice.comparisonDiff?.let { Rules.diffHeadline(it, base) }
-        val feel = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite).let {
-            if (it.isEmpty()) "予報が不足しています" else Rules.feelWord(it.average())
-        }
         val weatherPerson = advice.moodSpec(pres)
         val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
-        val headline = homeHeadline(
-            pres, personSpec.mood == PersonMood.WIND, umb?.level, diffHeadline, feel, dispWord, showParasol
-        )
+        val headline = advice.headline(pres, weatherPerson, base, dispWord)
 
         fun centered(value: String, size: Float, color: Int) = TextView(this).apply {
             text = value
@@ -2088,13 +2079,17 @@ class MainActivity : Activity() {
         headlineGroup.addView(centered(headline.sub, 15f, sub).apply {
             tag = "home-subline"
             setPadding(0, dp(2), 0, 0)
+            // With large text the two facts take a line each instead of breaking mid-phrase.
+            val available = resources.displayMetrics.widthPixels - dp(40)
+            if (paint.measureText(headline.sub) > available) text = headline.sub.replace("・", "\n")
         })
         if (pres.note.isNotEmpty()) {
             headlineGroup.addView(centered(pres.note, 15f, ink).apply {
                 setPadding(0, dp(2), 0, 0)
             })
         }
-        gapNoteText?.let { note ->
+        val reassurance = "帰りまでこの服で大丈夫".takeIf { advice.settled && pres.note.isEmpty() }
+        listOfNotNull(advice.weatherNote, gapNoteText, reassurance).forEach { note ->
             headlineGroup.addView(centered(note, 16f, accent).apply {
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, dp(4), 0, 0)
@@ -2114,7 +2109,7 @@ class MainActivity : Activity() {
         val facts = DayFacts(
             dayWord = dispWord,
             baseWord = base,
-            diffWord = diffHeadline?.big ?: feel,
+            diffWord = diffHeadline?.big ?: advice.feelWord,
             weatherWord = dayWeatherCode(disp)?.let(::weatherWordForCode) ?: "不明",
             feelMinC = feelTemps.minOrNull()?.roundToInt(),
             feelMaxC = feelTemps.maxOrNull()?.roundToInt(),
@@ -2147,7 +2142,7 @@ class MainActivity : Activity() {
         val noSunscreen = advice.uvMax?.let { it < 3.0 } == true
         val umbrellaLabel = if (advice.remainingTrip) "帰宅までの傘" else "傘"
         val umbrellaAnswer = when {
-            umb?.level == Rules.UmbrellaLevel.NEED -> "雨傘"
+            umb?.level == Rules.UmbrellaLevel.NEED -> if (advice.snow) "傘" else "雨傘"
             umb?.level == Rules.UmbrellaLevel.FOLDING -> "折りたたみ傘"
             showParasol -> "日傘"
             umb == null -> "雨傘は予報が不足"

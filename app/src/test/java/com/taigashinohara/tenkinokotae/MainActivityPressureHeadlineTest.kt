@@ -15,10 +15,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The pressure's big display (v0.1.46): every day carries the
- * second-largest headline 「気圧 低め／高め／安定」 under the
- * day-over-day diff, and the 体調のひとこと joins it as a small
- * line only on the days the sensitivity setting surfaces it. The
+ * The pressure on Home: every day names it (「気圧 低め／高め／安定」)
+ * in the line under the headline. On the days the sensitivity
+ * setting surfaces it, the headline itself says what to do and the
+ * 体調のひとこと joins as a small line. The
  * v0.1.44 sentence-form advice line (timing + action) is gone from
  * Home — Detail keeps the full sentence.
  */
@@ -65,14 +65,14 @@ class MainActivityPressureHeadlineTest {
     fun home_pressureFalling_bigWordAndNote() {
         val activity = launchWith { ScreenshotSupport.seedFallingCache(it) }
         val decor = activity.window.decorView
-        // A day that calls for caution leads with the pressure;
-        // the day-over-day diff drops to the line under it.
+        // A day that calls for caution leads with what to do about it;
+        // the pressure and the day-over-day diff give the reason below.
         assertEquals(
-            "気圧 低め",
+            "無理をしないで",
             decor.findViewWithTag<android.widget.TextView>("home-headline").text.toString()
         )
         assertEquals(
-            "昨日とほぼ同じ体感",
+            "昨日とほぼ同じ体感・気圧 低め",
             decor.findViewWithTag<android.widget.TextView>("home-subline").text.toString()
         )
         assertNotNull(

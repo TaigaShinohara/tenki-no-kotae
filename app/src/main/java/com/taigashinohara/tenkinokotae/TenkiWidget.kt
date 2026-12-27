@@ -31,6 +31,7 @@ object WidgetSnapshot {
         val headline: String,
         val umbrella: String,
         val sunscreen: String,
+        val clothing: String,
         val figure: PersonSpec?,
         val compactAnswers: String,
         val accentDark: Int,
@@ -60,7 +61,8 @@ object WidgetSnapshot {
         val comparison = ForecastStore.previousDay(prefs, city, local.toLocalDate(), now)
             ?.takeIf { stored.source == ForecastSource.BACKUP && stored.forecast.day(it.date) == null }
             ?.let { Forecast(stored.forecast.days + it) } ?: stored.forecast
-        val advice = outingAdvice(comparison, date, hours, prefs.getInt("feel", 0), now = local.toLocalDateTime())
+        val advice = outingAdvice(comparison, date, hours, prefs.getInt("feel", 0),
+            comparisonBase(date, local.toLocalDate()), local.toLocalDateTime())
         if (advice.hours.isEmpty()) return null
         val disc = stored.forecast.discHour(date, hours, local.toLocalDateTime())
         val sky = stored.forecast.day(local.toLocalDate().toString())
@@ -70,11 +72,11 @@ object WidgetSnapshot {
             }.getOrNull() } ?: fallback
         val rainWindow = advice.decisionWindow
         val outfit = advice.clothing
-        val clothing = outfit?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "／")
         val compactClothing = outfit?.let {
             listOf("半袖Tシャツ", "半袖・薄手の長袖", "長袖＋羽織り", "薄手ニット＋上着",
                 "ニット＋コート", "冬コート＋マフラー", "ダウン＋防寒小物")[it.rank]
         } ?: "予報不足"
+        val clothingAnswer = if (advice.clothingPartial) "服の目安　$compactClothing" else "服　$compactClothing"
         val rainAnswer = when (advice.umbrella?.level) {
             Rules.UmbrellaLevel.NEED -> "必要"
             Rules.UmbrellaLevel.FOLDING -> "折りたたみ"
@@ -88,19 +90,19 @@ object WidgetSnapshot {
         } else {
             "日焼け止め　$sunscreen"
         }
+        val pressure = stored.forecast.displayDay(date, hours)?.let { Rules.pressure(it, prefs.getInt("sens", 1)) }
+        val figure = advice.moodSpec(pressure)
+        val answer = pressure?.let {
+            advice.headline(it, figure, comparisonBase(date, local.toLocalDate()), if (date == local.toLocalDate()) "今日" else "昨夜から")
+        }
         return Data(
             city = city.name, outingDate = date,
-            headline = when {
-                clothing == null -> "服装は予報不足"
-                advice.clothingPartial -> "服の目安　$clothing"
-                else -> clothing
-            },
+            headline = answer?.big ?: "服装は予報不足",
             umbrella = rainAnswer, rainWindow = rainWindow,
-            sunscreen = sunscreen,
-            figure = advice.moodSpec(
-                stored.forecast.displayDay(date, hours)?.let { Rules.pressure(it, prefs.getInt("sens", 1)) }),
+            sunscreen = sunscreen, clothing = clothingAnswer,
+            figure = figure,
             compactAnswers = listOf(
-                if (advice.clothingPartial) "服の目安　$compactClothing" else "服　$compactClothing",
+                clothingAnswer,
                 "雨傘 $rainWindow $rainAnswer",
                 compactSun
             ).joinToString("\n"),
@@ -280,7 +282,7 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                 )
                 views.setTextViewText(
                     R.id.widget_answers,
-                    if (compact) data.compactAnswers else "雨傘 ${data.rainWindow}：${data.umbrella}\n日焼け止め：${data.sunscreen}"
+                    if (compact) data.compactAnswers else "${data.clothing}\n雨傘 ${data.rainWindow}：${data.umbrella}\n日焼け止め：${data.sunscreen}"
                 )
                 val time = DateTimeFormatter.ofPattern("M/d H:mm", Locale.JAPAN)
                     .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(data.updatedAt))

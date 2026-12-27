@@ -38,7 +38,7 @@ data class DayFacts(
     /** 外出時間帯の体感の範囲（℃、整数）。取れていない日は null。 */
     val feelMinC: Int?,
     val feelMaxC: Int?,
-    /** 雨の有無と時間帯を言葉で（なし / 7時ごろに雨の可能性 等）。 */
+    /** 雨の有無と時間帯を言葉で（なし / 17〜20時ごろ雨 等）。 */
     val rain: String,
     /** 気圧の状態語（低め / 高め / 安定）。 */
     val pressureWord: String,
