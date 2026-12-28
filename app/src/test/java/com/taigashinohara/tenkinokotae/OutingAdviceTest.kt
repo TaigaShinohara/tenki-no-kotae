@@ -43,7 +43,7 @@ class OutingAdviceTest {
         val forecast = Forecast(listOf(day { if (it.hour == 20) it.copy(precip = 1.3) else it }))
         val late = outingAdvice(forecast, date)
         assertEquals(Rules.UmbrellaLevel.NEED, late.umbrella?.level)
-        assertEquals("20時ごろに雨の可能性", late.umbrella?.note)
+        assertEquals("20時ごろ雨", late.umbrella?.note)
         assertNull(late.returnContrast)
         val early = outingAdvice(forecast, date, OutingHours(7, 17))
         assertEquals(Rules.UmbrellaLevel.NONE, early.umbrella?.level)
@@ -61,12 +61,12 @@ class OutingAdviceTest {
         val beforeRain = outingAdvice(forecast, date, now = date.atTime(14, 45))
         assertTrue(beforeRain.remainingTrip)
         assertEquals(Rules.UmbrellaLevel.NEED, beforeRain.umbrella?.level)
-        assertEquals("16時ごろに雨の可能性", beforeRain.umbrella?.note)
+        assertEquals("16時ごろ雨", beforeRain.umbrella?.note)
         assertEquals("今〜22時", beforeRain.decisionWindow)
         assertNull(beforeRain.returnContrast)
 
         val duringRain = outingAdvice(forecast, date, now = date.atTime(16, 59))
-        assertEquals("今の時間帯に雨の可能性", duringRain.umbrella?.note)
+        assertEquals("今の時間帯に雨", duringRain.umbrella?.note)
         val afterRain = outingAdvice(forecast, date, now = date.atTime(17, 0))
         assertEquals(Rules.UmbrellaLevel.NONE, afterRain.umbrella?.level)
         assertTrue(afterRain.umbrella!!.note.contains("今から22時まで"))
@@ -84,10 +84,10 @@ class OutingAdviceTest {
         val incomplete = outingAdvice(forecast, date, now = date.atTime(15, 45))
         assertNull(incomplete.umbrella)
         assertNull(incomplete.returnContrast)
-        assertTrue(incomplete.layerNote!!.contains("羽織り"))
+        assertEquals("帰るころは冷える。上着を持って", incomplete.layerNote)
         val complete = outingAdvice(forecast, date, now = date.atTime(17, 0))
         assertEquals(Rules.UmbrellaLevel.NONE, complete.umbrella?.level)
-        assertTrue(complete.layerNote!!.contains("羽織り"))
+        assertEquals("帰るころは冷える。上着を持って", complete.layerNote)
     }
 
     @Test fun knownRainProbabilityDuringReturnCanWarnDespiteMissingHoursAndAmounts() {
@@ -99,7 +99,7 @@ class OutingAdviceTest {
         }
         val folding = fromProbability(30)
         assertEquals(Rules.UmbrellaLevel.FOLDING, folding.umbrella?.level)
-        assertEquals("22時ごろに雨の可能性", folding.umbrella?.note)
+        assertEquals("22時ごろ雨かも", folding.umbrella?.note)
         val need = fromProbability(50)
         assertEquals(Rules.UmbrellaLevel.NEED, need.umbrella?.level)
         val unknown = fromProbability(29)
@@ -125,7 +125,7 @@ class OutingAdviceTest {
         assertEquals("今〜翌2時", tonight.decisionWindow)
         val afterMidnight = outingAdvice(forecast, date, hours, now = tomorrow.atStartOfDay())
         assertTrue(afterMidnight.remainingTrip)
-        assertEquals("1時ごろに雨の可能性", afterMidnight.umbrella?.note)
+        assertEquals("1時ごろ雨かも", afterMidnight.umbrella?.note)
         assertEquals("今〜2時", afterMidnight.decisionWindow)
         val arrived = outingAdvice(forecast, date, hours, now = tomorrow.atTime(2, 0))
         assertFalse(arrived.remainingTrip)
@@ -172,7 +172,7 @@ class OutingAdviceTest {
         val forecast = Forecast(listOf(day { if (it.hour == 4) it.copy(apparent = 7.0) else it }))
         assertNull(outingAdvice(forecast, date).layerNote)
         val coldDeparture = outingAdvice(forecast, date, OutingHours(4, 12))
-        assertTrue(coldDeparture.layerNote!!.contains("出発時"))
+        assertEquals("出発時は冷える。上着を足して", coldDeparture.layerNote)
         val afterDeparture = outingAdvice(forecast, date, OutingHours(4, 12), now = date.atTime(4, 1))
         assertNull(afterDeparture.layerNote)
     }
@@ -317,5 +317,72 @@ class OutingAdviceTest {
         assertEquals("7時〜7時", OutingHours(7, 7).label)
         assertEquals(1, outingAdvice(forecast, date, OutingHours(7, 7)).hours.size)
         assertEquals(0.0, outingAdvice(forecast, date, OutingHours(7, 7)).uvMax!!, 0.001)
+    }
+
+    private fun rainNote(now: Int? = null, wet: Map<Int, Double>, code: Int = 61, missing: Set<Int> = emptySet()): String? =
+        outingAdvice(Forecast(listOf(day {
+            it.copy(precip = if (it.hour in missing) Double.NaN else wet[it.hour] ?: 0.0,
+                weatherCode = if (it.hour in wet) code else 0)
+        })), date, now = now?.let { date.atTime(it, 20) }).umbrella?.note
+
+    @Test fun rainNoteSaysWhenItStartsAndStops() {
+        fun hours(range: IntRange) = range.associateWith { 1.0 }
+        assertEquals("17〜20時ごろ雨", rainNote(wet = hours(17..20)))
+        assertEquals("17時ごろから雨", rainNote(wet = hours(17..23)))
+        assertEquals("外出中ずっと雨", rainNote(wet = hours(0..23)))
+        assertEquals("帰宅までずっと雨", rainNote(9, hours(0..23)))
+        assertEquals("10時ごろまで雨", rainNote(7, hours(5..10)))
+        assertEquals("8時ごろから時々雨", rainNote(7, hours(8..9) + hours(15..16)))
+        assertEquals("今から時々雨", rainNote(8, hours(8..9) + hours(15..16)))
+        assertEquals("14時ごろ雨かも", rainNote(7, mapOf(14 to 0.2)))
+        assertEquals("17〜20時ごろ雪", rainNote(wet = hours(17..20), code = 73))
+    }
+
+    @Test fun aGapAfterTheRainIsNotReadAsTheRainStopping() {
+        val wet = (7..10).associateWith { 1.0 }
+        assertEquals("今の時間帯に雨", rainNote(7, wet, missing = setOf(12)))
+        assertEquals("8時ごろから雨", rainNote(7, wet - 7, missing = setOf(12)))
+    }
+
+    @Test fun coldReturnAsksOnlyForWhatTheOutfitLacks() {
+        fun note(day: Double, evening: Double) =
+            outingAdvice(Forecast(listOf(day { it.copy(apparent = if (it.hour < 17) day else evening) })), date).layerNote
+        assertEquals("帰るころは冷える。羽織りを持って", note(28.0, 18.0))
+        assertEquals("帰るころは冷える。上着を持って", note(23.0, 15.0))
+        assertEquals("帰るころは冷える。マフラーを持って", note(17.0, 9.0))
+        assertEquals("帰るころは冷える。マフラーを持って", note(11.0, 4.0))
+        assertEquals("帰るころは冷える。手袋を持って", note(6.0, 0.0))
+        // Down and gloves already cover the coldest return.
+        assertNull(note(2.0, -8.0))
+    }
+
+    @Test fun weatherNotesNameWhatToBring() {
+        fun advice(change: (HourEntry) -> HourEntry) = outingAdvice(Forecast(listOf(day(change = change))), date)
+        val snow = advice { it.copy(apparent = 0.0, precip = 1.0, weatherCode = 73) }
+        assertTrue(snow.snow)
+        assertEquals("足元に注意。滑りにくい靴で", snow.weatherNote)
+        val storm = advice { it.copy(precip = 2.0, wind = 12.0, weatherCode = 63) }
+        assertFalse(storm.snow)
+        assertEquals("風も強い。丈夫な傘で", storm.weatherNote)
+        assertEquals("体感36℃まで上がる。飲み物を持って", advice { it.copy(apparent = 36.0) }.weatherNote)
+        assertNull(advice { it }.weatherNote)
+    }
+
+    @Test fun onlyAFullyKnownSteadyDryOutingSaysTheseClothesAreEnough() {
+        fun settled(change: (HourEntry) -> HourEntry) = outingAdvice(Forecast(listOf(day(change = change))), date).settled
+        assertTrue(settled { it })
+        assertFalse(settled { if (it.hour == 20) it.copy(precip = 0.2) else it })
+        assertFalse(settled { if (it.hour == 20) it.copy(precip = Double.NaN) else it })
+        assertFalse(settled { if (it.hour == 20) it.copy(uv = Double.NaN) else it })
+        assertFalse(settled { if (it.hour == 12) it.copy(wind = 11.0) else it })
+        assertFalse(settled { if (it.hour == 14) it.copy(apparent = 30.0) else it })
+        assertFalse(outingAdvice(Forecast(listOf(day())), date, now = date.atTime(22, 0)).settled)
+    }
+
+    @Test fun yesterdaysClothesNeedEveryMatchingHour() {
+        val full = Forecast(listOf(day(date.minusDays(1)), day()))
+        assertEquals(1, outingAdvice(full, date).previousClothing?.rank)
+        val gap = Forecast(listOf(day(date.minusDays(1), 0..20), day()))
+        assertNull(outingAdvice(gap, date).previousClothing)
     }
 }

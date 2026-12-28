@@ -43,7 +43,7 @@ class MainActivitySmallScreenTest {
 
         // v0.1.46: the pressure headline and its note, not the old
         // sentence-form advice line, ride the small screen too.
-        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.toString() == "気圧 低め" })
+        assertTrue(ScreenshotSupport.textViews(decor).any { it.text.toString() == "無理をしないで" })
         assertTrue(ScreenshotSupport.textViews(decor).any { it.text.toString() == "頭が重くなりやすいかも" })
         val figure = ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single()
         assertTrue(figure.height >= (108 * activity.resources.displayMetrics.density).toInt())
