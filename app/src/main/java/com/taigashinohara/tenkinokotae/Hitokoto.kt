@@ -15,6 +15,25 @@ internal val AI_FORBIDDEN_WORDS = listOf(
 )
 
 /**
+ * アプリの答えと食い違う文か。「冬コートを着て」の下に「過ごしやすい一日」と
+ * 出さないための検査で、迷う文は出さない側に倒す。[wholeDay] は1日を1文で
+ * 言うひとこと用。時間帯ごとに書ける解説では、1日のどこにも当てはまらない語だけを断る。
+ */
+internal fun contradictsFeel(text: String, facts: DayFacts, wholeDay: Boolean): Boolean {
+    val low = facts.feelMinC
+    val high = facts.feelMaxC
+    val comfortable = Regex("過ごしやす|すごしやす|心地[よ良い]|快適|気候に恵まれ").containsMatchIn(text)
+    // 「暖かくして」は服装の話なので、暖かい日とは読まない。
+    val warm = Regex("[暖温]か(?!く)|あたたか(?!く)|ぽかぽか|ポカポカ|陽気").containsMatchIn(text)
+    val cold = Regex("寒|冷え|冷た").containsMatchIn(text)
+    val dry = Regex("雨の心配(は|も)?(な|あり|い)|傘(は|も)?(不要|いら|要ら|必要な)").containsMatchIn(text)
+    if (dry && facts.rain != "なし") return true
+    if (low == null || high == null) return comfortable || warm || cold
+    val comfortFits = if (wholeDay) low >= 13 && high < 28 else high >= 18 && low < 28
+    return (comfortable && !comfortFits) || (warm && high < 18) || (cold && low >= 23)
+}
+
+/**
  * 「今日のひとこと」の材料・プロンプト・検証 (v0.1.51)。
  *
  * The one AI-written line on Home. Everything in this file is pure
@@ -43,7 +62,9 @@ data class DayFacts(
     /** 気圧の状態語（低め / 高め / 安定）。 */
     val pressureWord: String,
     /** 紫外線の程度を言葉で（弱い / ふつう / 強い / とても強い / 不明）。 */
-    val uvWord: String
+    val uvWord: String,
+    /** アプリが先に出した答え（大見出しと服装）。AIの文が食い違わないように渡す。 */
+    val answer: String = ""
 ) {
     /**
      * The numbers a generated sentence may legitimately mention:
@@ -68,7 +89,7 @@ data class DayFacts(
         val raw = listOf(
             dayWord, baseWord, diffWord, weatherWord,
             feelMinC?.toString() ?: "-", feelMaxC?.toString() ?: "-",
-            rain, pressureWord, uvWord
+            rain, pressureWord, uvWord, answer
         ).joinToString("|")
         return MessageDigest.getInstance("SHA-256")
             .digest(raw.toByteArray(Charsets.UTF_8))
@@ -100,8 +121,10 @@ object HitokotoPrompt {
             - 情報にない数値・時刻・事実を作らない。
             - 病気の名前、体の不調、薬の話はしない。体調の良し悪しを断定しない。
             - 服装・傘・日焼け止めの結論はアプリが別に出すので繰り返さず、今日の空気感や過ごし方の雰囲気を伝える。
+            - 「アプリの答え」と食い違うことを書かない。寒い日や暑い日を「過ごしやすい」「快適」と言わない。
 
             今日の情報:
+            - アプリの答え: ${f.answer.ifEmpty { "不明" }}
             - 対象: ${f.dayWord}（比べる相手は${f.baseWord}）
             - ${f.baseWord}との体感の差: ${f.diffWord}
             - 天気: ${f.weatherWord}
@@ -134,6 +157,7 @@ object HitokotoValidator {
         if (text.isEmpty()) return null
         if (text.length > MAX_CHARS) return null
         if (AI_FORBIDDEN_WORDS.any { text.contains(it) }) return null
+        if (contradictsFeel(text, facts, wholeDay = true)) return null
         val allowed = facts.allowedNumbers()
         val invented = Regex("\\d+").findAll(text)
             .mapNotNull { it.value.toIntOrNull() }

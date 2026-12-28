@@ -2157,7 +2157,8 @@ class MainActivity : Activity() {
                     uv < 8.0 -> "強い"
                     else -> "とても強い"
                 }
-            }
+            },
+            answer = listOfNotNull(headline.big, clothingTitle).joinToString("、")
         )
         val hitokoto = hitokotoRow()
         headlineGroup.addView(hitokoto.root)
@@ -3374,7 +3375,7 @@ class MainActivity : Activity() {
         val stacked = fontScale() >= 1.5f
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
             background = rule(withAlpha(ink, 150))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -3414,14 +3415,14 @@ class MainActivity : Activity() {
         if (stacked) {
             val textCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), 0, dp(8), 0)
+                setPadding(dp(8), 0, dp(8), 0)
                 addView(labelView)
                 addView(valueView.apply { setPadding(0, dp(2), 0, 0) })
             }
             row.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         } else {
             row.addView(
-                labelView.apply { setPadding(dp(10), 0, dp(8), 0) },
+                labelView.apply { setPadding(dp(8), 0, dp(8), 0) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
             row.addView(valueView)

@@ -181,6 +181,7 @@ object ExplainPrompt {
               4. 紫外線が「強い」か「とても強い」日だけ、日差し対策にも触れる
             - 情報にない数値・時刻・事実を作らない。数値は情報にあるものだけを使う。
             - 病気の名前、薬の話、医療の助言はしない。
+            - 服装・傘の答えと食い違うことを書かない。
             - 見出し・箇条書き・記号の装飾は付けず、普通の文章だけで書く。
             - 服装・傘・日焼け止めの結論そのものはアプリが別に出すので、そのまま繰り返さず、理由と過ごし方の工夫を伝える。
 
@@ -226,6 +227,7 @@ object ExplainValidator {
         text = text.trim('「', '」', '『', '』', '"', '“', '”', ' ', '　')
         if (text.length < MIN_CHARS || text.length > MAX_CHARS) return null
         if (AI_FORBIDDEN_WORDS.any { text.contains(it) }) return null
+        if (contradictsFeel(text, facts.base, wholeDay = false)) return null
         val allowed = facts.allowedNumbers()
         val invented = Regex("\\d+").findAll(text)
             .mapNotNull { it.value.toIntOrNull() }
