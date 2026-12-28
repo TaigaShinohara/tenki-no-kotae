@@ -11,15 +11,12 @@ object Rules {
     /** level: -3 別世界級に寒い … 0 ほぼ同じ … +3 別世界級に暖かい */
     data class DiffResult(val phrase: String, val level: Int)
 
-    fun diffWord(diff: Double, base: String = "昨日"): DiffResult = when {
-        diff <= -10.0 -> DiffResult("${base}とは別世界なくらい寒い", -3)
-        diff <= -6.0 -> DiffResult("${base}よりぐっと寒い", -2)
-        diff <= -3.0 -> DiffResult("${base}より少し寒い", -1)
-        diff < 3.0 -> DiffResult("${base}とほぼ同じ体感", 0)
-        diff < 6.0 -> DiffResult("${base}より少し暖かい", 1)
-        diff < 10.0 -> DiffResult("${base}よりぐっと暖かい", 2)
-        else -> DiffResult("${base}とは別世界なくらい暖かい", 3)
-    }
+    /**
+     * [feel] はその日の体感の平均。暑い日の上昇を「暖かい」、夏日の下降を「寒い」と
+     * 言わないために使う。分からなければ null。
+     */
+    fun diffWord(diff: Double, base: String = "昨日", feel: Double? = null): DiffResult =
+        diffHeadline(diff, base, feel).let { DiffResult(it.intro + it.big, it.level) }
 
     /**
      * 前日比の大見出し（v0.1.46、本人の指示「まずは昨日より暑いか
@@ -30,15 +27,25 @@ object Rules {
      */
     data class DiffHeadline(val intro: String, val big: String, val level: Int)
 
-    fun diffHeadline(diff: Double, base: String = "昨日"): DiffHeadline = when {
-        diff <= -10.0 -> DiffHeadline("${base}とは", "別世界なくらい寒い", -3)
-        diff <= -6.0 -> DiffHeadline("${base}より", "ぐっと寒い", -2)
-        diff <= -3.0 -> DiffHeadline("${base}より", "少し寒い", -1)
-        diff < 3.0 -> DiffHeadline("${base}と", "ほぼ同じ体感", 0)
-        diff < 6.0 -> DiffHeadline("${base}より", "少し暖かい", 1)
-        diff < 10.0 -> DiffHeadline("${base}より", "ぐっと暖かい", 2)
-        else -> DiffHeadline("${base}とは", "別世界なくらい暖かい", 3)
+    fun diffHeadline(diff: Double, base: String = "昨日", feel: Double? = null): DiffHeadline {
+        val down = if (feel != null && feel >= COOL_FEEL) "涼しい" else "寒い"
+        val up = if (feel != null && feel >= HOT_FEEL) "暑い" else "暖かい"
+        return when {
+            diff <= -10.0 -> DiffHeadline("${base}とは", "別世界なくらい$down", -3)
+            diff <= -6.0 -> DiffHeadline("${base}より", "ぐっと$down", -2)
+            diff <= -3.0 -> DiffHeadline("${base}より", "少し$down", -1)
+            diff < 3.0 -> DiffHeadline("${base}と", "ほぼ同じ体感", 0)
+            diff < 6.0 -> DiffHeadline("${base}より", "少し$up", 1)
+            diff < 10.0 -> DiffHeadline("${base}より", "ぐっと$up", 2)
+            else -> DiffHeadline("${base}とは", "別世界なくらい$up", 3)
+        }
     }
+
+    /** 下がっても「涼しい」と感じる体感（℃）。 */
+    private const val COOL_FEEL = 20.0
+
+    /** [feelWord] が「暑い」と言い始める体感（℃）。 */
+    private const val HOT_FEEL = 28.0
 
     /**
      * 日中体感温度そのものの評価語（前日比が作れない日の大見出し用）。

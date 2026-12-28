@@ -124,15 +124,18 @@ internal class VerticalCaption(context: Context, value: String, size: Float, ink
         brush.typeface = typeface
     }
 
+    private val textColumn = 24 * resources.displayMetrics.density
+
     val minimumColumnHeight: Int
         get() = (cells.size * textSize * if (title) 0.60f else 0.94f).roundToInt()
 
     override fun onDraw(canvas: Canvas) {
         val step = minOf(height / cells.size.toFloat(), textSize * 1.14f)
-        val size = minOf(textSize, step * 0.94f, width * 0.94f)
+        val size = minOf(textSize, step * 0.94f, (if (title) width.toFloat() else textColumn) * 0.94f)
         cells.forEachIndexed { i, cell ->
             brush.textSize = if (cell.length == 2) size * 0.85f else size
-            val x = width * 0.5f
+            // The hours column is wider than its text so that it can be tapped.
+            val x = if (title) width * 0.5f else textColumn / 2
             val y = step * (i + 0.5f)
             canvas.save()
             if (cell == "〜" || cell == "ー") canvas.rotate(90f, x, y)
@@ -226,7 +229,7 @@ internal class CalendarPortrait(
         figure.fit(minOf(figure.layoutParams.width, w - margin * 2), figure.layoutParams.height)
         shadow.fit(diameter / 2, dp(if (wet) 20 else 8))
         title?.fit(dp(46), h - dp(62))
-        scope?.fit(dp(24), h - dp(24))
+        scope?.fit(dp(48), minOf(h - dp(24), scope.minimumColumnHeight + dp(24)))
         stamp.fit(dp(34), dp(34))
         time.fit(dp(50), dp(26))
         setMeasuredDimension(w, h)

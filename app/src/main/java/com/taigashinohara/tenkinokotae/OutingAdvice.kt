@@ -47,10 +47,16 @@ data class OutingAdvice(
     /** 傘の要る時間に降るのが雪だけか。 */
     val snow: Boolean get() = decisionEntries.filter { it.isWet() }.let { wet -> wet.isNotEmpty() && wet.all { it.isSnow() } }
 
+    /** 外出する時間の体感の平均。 */
+    private val feel: Double? get() =
+        decisionEntries.map { it.apparent }.filter(Double::isFinite).takeIf { it.isNotEmpty() }?.average()
+
     /** 前日と比べられない日の体感の言葉。 */
-    val feelWord: String get() = decisionEntries.map { it.apparent }.filter(Double::isFinite).let {
-        if (it.isEmpty()) "予報が不足しています" else Rules.feelWord(it.average())
-    }
+    val feelWord: String get() = feel?.let(Rules::feelWord) ?: "予報が不足しています"
+
+    /** 前日比の言葉。暑い日は「暑い」、夏の下降は「涼しい」と言う。 */
+    fun diffHeadline(base: String): Rules.DiffHeadline? =
+        comparisonDiff?.let { Rules.diffHeadline(it, base, feel) }
 }
 
 /** 傘の判定と同じ、降るとみなす下限。 */
@@ -152,7 +158,9 @@ fun outingAdvice(
     val previousClothing = if (previousEntries.size < expected || clothingIncomplete) null else {
         Rules.clothing(previousEntries.map { it.apparent }.average(), previousEntries.maxOf { it.wind }, feelOffset)
     }
-    val comparisonPhrase = comparisonDiff?.let { Rules.diffWord(it, base).phrase }
+    val comparisonPhrase = comparisonDiff?.let {
+        Rules.diffWord(it, base, temperatures.takeIf { t -> t.isNotEmpty() }?.average()).phrase
+    }
     val umbrella = trip.umbrellaFor(decisionHours, currentOffset)
     val uvs = decisionEntries.map { it.uv }.filter(Double::isFinite)
     val uvMax = uvs.maxOrNull()?.takeIf { uvs.size == expected || it >= 3.0 }

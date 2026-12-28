@@ -317,4 +317,13 @@ class RulesTest {
         assertEquals("夜は冷える。羽織りを足して", Rules.gapNote(d))
         assertEquals(null, Rules.gapNote(day()))
     }
+
+    @Test
+    fun diffWord_followsTheFeelOfTheDay() {
+        assertEquals("昨日とは別世界なくらい暑い", Rules.diffWord(12.0, feel = 34.0).phrase)
+        assertEquals("昨日より少し暖かい", Rules.diffWord(4.0, feel = 18.0).phrase)
+        assertEquals("昨日よりぐっと涼しい", Rules.diffWord(-7.0, feel = 24.0).phrase)
+        assertEquals("昨日より少し寒い", Rules.diffWord(-4.0, feel = 10.0).phrase)
+        assertEquals("ぐっと暑い", Rules.diffHeadline(7.0, feel = 30.0).big)
+    }
 }

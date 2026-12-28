@@ -59,7 +59,8 @@ class WidgetForecastTest {
         ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body.toString(), now, now)
         val snapshot = WidgetSnapshot.load(app, now)!!
         assertEquals("コートを着て", snapshot.headline)
-        assertEquals("服の目安　ニット＋コート", snapshot.compactAnswers.lineSequence().first())
+        assertEquals("服　ニット＋コート", snapshot.compactAnswers.lineSequence().first())
+        assertEquals("服の目安　ニット＋コート", snapshot.clothing)
         assertEquals(PersonGarment.COAT, snapshot.figure?.garment)
         assertTrue(snapshot.partial)
         val unknown = WidgetSnapshot.load(app, at(date, "21:00"))!!
@@ -353,5 +354,82 @@ class WidgetForecastTest {
         assertFalse(standard.text.contains("服装"))
         assertTrue(standard.text.contains("雨傘 今〜22時：不要"))
         assertTrue(standard.text.contains("日焼け止め：必須＋帽子か日傘も"))
+    }
+
+    @Test fun afterReturningHomeTheWidgetAnswersTomorrow() {
+        val now = at(date, "22:10")
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.sunnyCacheJson(), now, now)
+        assertEquals(date, WidgetSnapshot.load(app, at(date, "21:59"))?.outingDate ?: date)
+        val home = WidgetSnapshot.load(app, now)!!
+        assertEquals(date.plusDays(1), home.outingDate)
+        assertFalse(home.finished)
+        assertFalse(home.headline.contains("昨日"))
+
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val root = host.getViewFor(id)
+        val tomorrow = date.plusDays(1)
+        assertEquals("大阪　明日 ${tomorrow.monthValue}/${tomorrow.dayOfMonth}の外出",
+            root.findViewById<android.widget.TextView>(R.id.widget_city).text.toString())
+        root.findViewById<android.view.View>(R.id.widget_root).performClick()
+        val application: android.app.Application = org.robolectric.RuntimeEnvironment.getApplication()
+        val tapped = org.robolectric.Shadows.shadowOf(application).nextStartedActivity
+        MainActivity.nowMillis = { now }
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java, tapped).setup()
+        try {
+            val decor = controller.get().window.decorView
+            assertTrue(ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る")!!.isSelected)
+        } finally {
+            controller.pause().stop().destroy()
+            ScreenshotSupport.repinClock()
+        }
+    }
+
+    @Test fun widgetSaysWhenItRainsAndWhatToAddForTheWayHome() {
+        val now = at(date, "07:20")
+        val body = org.json.JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = body.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        for (i in 0 until times.length()) {
+            val hour = java.time.LocalDateTime.parse(times.getString(i)).hour
+            hourly.getJSONArray("apparent_temperature").put(i, if (hour < 17) 17.0 else 9.0)
+            hourly.getJSONArray("precipitation").put(i, if (hour in 17..20) 1.5 else 0.0)
+        }
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, body.toString(), now, now)
+        val data = WidgetSnapshot.load(app, now)!!
+        assertEquals("雨傘　17〜20時ごろ雨", data.umbrellaAnswer)
+        assertEquals("雨傘 17〜20時雨", data.compactAnswers.lines()[1])
+        assertEquals("帰るころは冷える。マフラーを持って", data.careNote)
+
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 156)
+        })
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val view = host.getViewFor(id)
+        fun exact(px: Int) = android.view.View.MeasureSpec.makeMeasureSpec(px, android.view.View.MeasureSpec.EXACTLY)
+        view.measure(exact(600), exact(312))
+        view.layout(0, 0, 600, 312)
+        val answers = view.findViewById<android.widget.TextView>(R.id.widget_answers)
+        assertEquals(4, answers.layout.lineCount)
+        assertTrue("the last line is clipped", answers.height >= answers.layout.height)
+    }
+
+    @Test fun widgetAsksForAnAreaBeforeOneIsChosen() {
+        val now = ScreenshotSupport.fixedNowMillis()
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val headline = host.getViewFor(id).findViewById<android.widget.TextView>(R.id.widget_headline)
+        assertEquals("地域を選んでください", headline.text.toString())
+        prefs.edit().putString("city", "大阪").commit()
+        TenkiWidgetProvider.requestUpdate(app, now)
+        assertEquals("外出の予報を取得できていません", headline.text.toString())
     }
 }

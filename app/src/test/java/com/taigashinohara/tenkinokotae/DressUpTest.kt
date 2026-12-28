@@ -217,6 +217,7 @@ class DressUpTest {
         .filterIsInstance<PersonView>().single { it.contentDescription == "ホームの今日の人のプレビュー" }
 
     @Test fun dressUpIsAccessibleBeforeTheFirstForecastArrives() {
+        app.getSharedPreferences("tenki_prefs", 0).edit().putString("city", "大阪").commit()
         ScreenshotSupport.repinClock()
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         val controller = Robolectric.buildActivity(MainActivity::class.java).create()

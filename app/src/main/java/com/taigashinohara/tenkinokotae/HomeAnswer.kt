@@ -54,9 +54,9 @@ fun clothingHeadline(rank: Int?, previousRank: Int?, diffLevel: Int?, base: Stri
     val change = rank - previousRank
     return when {
         change == 0 && diffLevel in -1..1 -> "${base}と同じ服で"
-        change > 0 && diffLevel <= -2 -> "しっかり厚着で"
+        change > 0 && diffLevel <= -2 -> if (rank >= 4) "しっかり厚着で" else today
         change > 0 && diffLevel == -1 -> "${base}より厚着で"
-        change < 0 && diffLevel >= 2 -> "ぐっと薄着で"
+        change < 0 && diffLevel >= 2 -> if (rank <= 2) "ぐっと薄着で" else today
         change < 0 && diffLevel == 1 -> "${base}より薄着で"
         else -> today
     }
@@ -73,7 +73,7 @@ internal fun comparisonBase(date: LocalDate, today: LocalDate): String = when {
 internal fun OutingAdvice.headline(
     pressure: Rules.PressureAdvice, person: PersonSpec?, base: String, dayWord: String
 ): HomeHeadline {
-    val diff = comparisonDiff?.let { Rules.diffHeadline(it, base) }
+    val diff = diffHeadline(base)
     return homeHeadline(
         pressure, windy, umbrella?.level, diff, feelWord, dayWord,
         parasol = person?.held == PersonHeld.PARASOL,
