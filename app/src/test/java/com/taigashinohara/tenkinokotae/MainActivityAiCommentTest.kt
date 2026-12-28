@@ -33,7 +33,7 @@ class MainActivityAiCommentTest {
 
     private class FakeAiClient(
         private val status: OnDeviceStatus,
-        private val sentence: String = "冷たい空気が気持ちいい、温かくして出かけたい一日です"
+        private val sentence: String = "強い日差しの下を、ゆっくり歩きたい一日です"
     ) : OnDeviceTextClient {
         override suspend fun checkStatus(): OnDeviceStatus = status
         override suspend fun download(onEvent: (DownloadEvent) -> Unit) {
@@ -82,7 +82,7 @@ class MainActivityAiCommentTest {
     fun home_aiAvailable_lineAndBadgeAppear() {
         MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.AVAILABLE) }
         val activity = launch()
-        val sentence = "冷たい空気が気持ちいい、温かくして出かけたい一日です"
+        val sentence = "強い日差しの下を、ゆっくり歩きたい一日です"
         val line = awaitText(activity, sentence)
         assertNotNull("the AI line should appear", line)
         val badge = awaitText(activity, "端末AI")
@@ -115,7 +115,7 @@ class MainActivityAiCommentTest {
         assertNull(
             "no AI sentence on an unavailable device",
             ScreenshotSupport.textViews(decor).firstOrNull {
-                it.text?.toString() == "冷たい空気が気持ちいい、温かくして出かけたい一日です" && it.isShown
+                it.text?.toString() == "強い日差しの下を、ゆっくり歩きたい一日です" && it.isShown
             }
         )
         assertNull(

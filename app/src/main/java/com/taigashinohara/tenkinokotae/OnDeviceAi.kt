@@ -231,11 +231,12 @@ class OnDeviceAiBackend(
     fun knownStatus(): OnDeviceStatus? = cachedStatus()
 
     /** A generated sentence already cached for these facts, if any (no client contact). */
-    fun cachedComment(facts: DayFacts): String? = store.get(KEY_COMMENT_PREFIX + facts.cacheKey())
+    fun cachedComment(facts: DayFacts): String? =
+        store.get(KEY_COMMENT_PREFIX + facts.cacheKey())?.takeUnless { contradictsFeel(it, facts, wholeDay = true) }
 
     /** A generated explanation already cached for these facts, if any (no client contact). */
     fun cachedExplanation(facts: DayDetailFacts): String? =
-        store.get(KEY_EXPLAIN_PREFIX + facts.cacheKey())
+        store.get(KEY_EXPLAIN_PREFIX + facts.cacheKey())?.takeUnless { contradictsFeel(it, facts.base, wholeDay = false) }
 
     /**
      * Home's one line. Generates at most once per facts (the result

@@ -108,4 +108,24 @@ class HitokotoTest {
         assertTrue(facts.cacheKey() != facts.copy(diffWord = "ほぼ同じ").cacheKey())
         assertEquals(facts.cacheKey(), facts.copy().cacheKey())
     }
+
+    @Test
+    fun clean_rejectsSentencesThatContradictTheAnswer() {
+        val winter = facts.copy(feelMinC = 1, feelMaxC = 7, rain = "なし", answer = "冬コートを着て")
+        assertTrue(HitokotoPrompt.build(winter).contains("アプリの答え: 冬コートを着て"))
+        assertTrue(winter.cacheKey() != winter.copy(answer = "コートを着て").cacheKey())
+        // 2026-12-28 に実機で「冬コートを着て」の下に出た文。
+        assertNull(HitokotoValidator.clean("過ごしやすい一日になりそうです", winter))
+        assertNull(HitokotoValidator.clean("暖かい日差しに包まれる一日です", winter))
+        assertEquals("暖かくして、ゆっくり歩きたい日です",
+            HitokotoValidator.clean("暖かくして、ゆっくり歩きたい日です", winter))
+
+        val mild = facts.copy(feelMinC = 18, feelMaxC = 23, rain = "なし")
+        assertEquals("過ごしやすい一日になりそうです", HitokotoValidator.clean("過ごしやすい一日になりそうです", mild))
+        val hot = facts.copy(feelMinC = 27, feelMaxC = 35, rain = "なし")
+        assertNull(HitokotoValidator.clean("快適に歩ける一日です", hot))
+        assertNull(HitokotoValidator.clean("少し肌寒い朝です", hot))
+        assertNull(HitokotoValidator.clean("雨の心配はなさそうです", facts))
+        assertNull(HitokotoValidator.clean("過ごしやすい一日です", facts.copy(feelMinC = null, feelMaxC = null)))
+    }
 }
