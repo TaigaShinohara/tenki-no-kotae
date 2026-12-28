@@ -152,7 +152,7 @@ class MainActivityScreenshotTest {
         assertNotNull(
             "after the toggle, the evening line should be back",
             ScreenshotSupport.textViews(decor).firstOrNull {
-                it.text.toString() == "今から22時の帰宅まで"
+                it.text.toString() == "今から22時の帰宅まで▾"
             }
         )
     }

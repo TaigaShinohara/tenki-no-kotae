@@ -35,6 +35,9 @@ internal data class ForecastTarget(val date: LocalDate, val hours: OutingHours, 
             val hour = ChronoUnit.HOURS.between(date.atStartOfDay(), localNow.truncatedTo(ChronoUnit.HOURS))
             return if (hour in hours.start until hours.offsets.last) hour.toInt() else hours.start
         }
+    /** 帰宅の時刻を過ぎたか。 */
+    val finished: Boolean get() =
+        ChronoUnit.HOURS.between(date.atStartOfDay(), localNow.truncatedTo(ChronoUnit.HOURS)) >= hours.offsets.last
     val completeScore: Int get() = (hours.offsets.last - decisionStart + 1) * 3
     fun score(forecast: Forecast): Int = coverage(forecast).decision
 
@@ -78,8 +81,14 @@ internal object ForecastStore {
     fun preferences(context: Context): SharedPreferences =
         context.getSharedPreferences("tenki_prefs", Context.MODE_PRIVATE)
 
-    fun city(prefs: SharedPreferences): City =
-        Cities.byName(prefs.getString("city", "大阪") ?: "大阪")
+    /**
+     * 利用者の地域。まだ選んでいなければ null で、予報は取りに行かない。
+     * 以前の版は選ばなくても大阪を使っていたので、その予報が残っている端末は大阪のまま続ける。
+     */
+    fun city(prefs: SharedPreferences): City? {
+        prefs.getString("city", null)?.let(Cities::byName)?.let { return it }
+        return Cities.list.first().takeIf { prefs.contains("cache_${it.name}") || prefs.contains("metcache_${it.name}") }
+    }
 
     fun valid(fetchedAt: Long, now: Long): Boolean =
         fetchedAt > 0 && now - fetchedAt in 0 until EXPIRY_MS

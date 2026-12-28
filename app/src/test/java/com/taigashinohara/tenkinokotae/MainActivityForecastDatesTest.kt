@@ -105,7 +105,7 @@ class MainActivityForecastDatesTest {
             org.junit.Assert.assertTrue(rainRow().startsWith("帰宅までの傘、雨傘、"))
             clock += 1_000
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
-            assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "今から22時の帰宅まで"))
+            assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "今から22時の帰宅まで▾"))
             org.junit.Assert.assertTrue(rainRow().contains("雨傘は不要"))
         } finally {
             controller.pause().stop().destroy()
@@ -183,10 +183,10 @@ class MainActivityForecastDatesTest {
         assertTrue(header.isFocused)
     }
 
-    @Test fun cityHeaderOpensSettingsAndKeepsSelectedControlInView() {
+    @Test fun settingsKeepsSelectedControlInView() {
         val activity = launch()
         val decor = activity.window.decorView
-        tap(decor, "地点を変更、大阪")
+        tap(decor, "設定")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "設定")!!.isSelected)
         val scroller = decor.findViewWithTag<ScrollView>("settings-scroll")
         val button = decor.findViewWithTag<View>("空の動き/オフ")

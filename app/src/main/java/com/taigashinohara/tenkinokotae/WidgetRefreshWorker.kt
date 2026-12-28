@@ -27,7 +27,7 @@ class WidgetRefreshWorker(context: Context, parameters: WorkerParameters) : Work
     override fun doWork(): Result {
         val ctx = applicationContext
         val prefs = ForecastStore.preferences(ctx)
-        val city = ForecastStore.city(prefs)
+        val city = ForecastStore.city(prefs) ?: return Result.success()
         fun cancelled() = isStopped || ForecastStore.city(prefs) != city || !installed(ctx)
         if (cancelled()) return Result.success()
         val success = try {

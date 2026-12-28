@@ -618,7 +618,7 @@ class MainActivity : Activity() {
     private var forecastError: String? = null
     private var loading = false
     private var currentTab = 0
-    private enum class SubScreen { NONE, PERSON_INTRO, PERSON_TEST }
+    private enum class SubScreen { NONE, PERSON_INTRO, PERSON_TEST, AREA }
     private var subScreen = SubScreen.NONE
     private var backCallbackRegistered = false
     private val backInvokedCallback: Any? by lazy {
@@ -648,6 +648,9 @@ class MainActivity : Activity() {
     private fun handleBackNavigation(): Boolean = when {
         subScreen == SubScreen.PERSON_INTRO -> { showScreen(0); true }
         subScreen == SubScreen.PERSON_TEST -> { showScreen(2); true }
+        // 初回の地域選びからは、戻る先が無いのでアプリを閉じる。
+        subScreen == SubScreen.AREA && ForecastStore.city(prefs) != null -> { showScreen(currentTab); true }
+        subScreen == SubScreen.AREA -> false
         currentTab != 0 -> { showScreen(0); true }
         else -> false
     }
@@ -707,15 +710,16 @@ class MainActivity : Activity() {
         if (resumed && !loadInFlight) {
             val previousTime = forecastFetchedAt
             val previousSource = backupMode
-            if (showCachedForecast(city()) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
+            val area = ForecastStore.city(prefs) ?: return@Runnable
+            if (showCachedForecast(area) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
                 staleCache = false
                 forecastError = null
-                if (currentTab != 2) showScreen(currentTab)
+                if (currentTab != 2) refreshScreen()
             }
         }
     }
     private val cacheListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        val name = city().name
+        val name = ForecastStore.city(prefs)?.name
         if (key == "cache_at_$name" || key == "metcache_at_$name") {
             clockHandler.removeCallbacks(applySharedForecast)
             clockHandler.post(applySharedForecast)
@@ -743,7 +747,8 @@ class MainActivity : Activity() {
      */
     private var bakedSceneDark: Boolean? = null
 
-    private fun city(): City = ForecastStore.city(prefs)
+    /** 選ばれた地域。選ぶ前の画面は [showAreaPicker] だけなので、ここへは来ない。 */
+    private fun city(): City = checkNotNull(ForecastStore.city(prefs)) { "地域が選ばれていません" }
     private fun feelOffset(): Int = prefs.getInt("feel", 0)
     private fun sensitivity(): Int = prefs.getInt("sens", 1)
 
@@ -842,10 +847,11 @@ class MainActivity : Activity() {
         val now = nowTokyo()
         val hours = prefs.outingHours()
         val active = hours.activeDate(now.toLocalDate(), now.toLocalTime())
-        if (displayed != active.toString()) return false
+        // 帰宅後のウィジェットは翌日の外出を見せている。
+        val date = listOf(active, active.plusDays(1)).firstOrNull { it.toString() == displayed } ?: return false
         // Store the explicit choice in the same selection period as a tap on the day switch.
         forecastSelection.preferredDate(now.toLocalDate(), now.toLocalTime(), hours)
-        forecastSelection.choose(active)
+        forecastSelection.choose(date)
         return true
     }
 
@@ -861,6 +867,7 @@ class MainActivity : Activity() {
         if (intent.hasExtra(EXTRA_OUTING_DATE) || intent.action == ACTION_REFRESH_WIDGET) {
             settingsDialog?.dismiss()
         }
+        if (ForecastStore.city(prefs) == null) return
         if (selectWidgetOuting(intent)) {
             showCachedForecast(city())
             showScreen(0)
@@ -906,7 +913,7 @@ class MainActivity : Activity() {
 
     /** Re-evaluate the selected date at midnight, 19:00 and the end of an overnight outing. */
     private fun checkForecastTime() {
-        if (!resumed) return
+        if (!resumed || ForecastStore.city(prefs) == null) return
         val now = nowMillis()
         val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
         val calendarDate = local.toLocalDate()
@@ -930,7 +937,7 @@ class MainActivity : Activity() {
         } else if (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true) {
             if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
             val scrollY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
-            showScreen(currentTab)
+            refreshScreen()
             if (scrollY > 0 && !boundary && !calendarChanged) {
                 content.findViewWithTag<ScrollView>("home-scroll")?.let { it.post { it.scrollTo(0, scrollY) } }
             }
@@ -1041,6 +1048,10 @@ class MainActivity : Activity() {
      * ignored — the retry-hammering guard.
      */
     private fun loadWeather(force: Boolean = false) {
+        if (ForecastStore.city(prefs) == null) {
+            showAreaPicker()
+            return
+        }
         if (loadInFlight && !force) return
         val gen = ++loadGeneration
         // Actually stop the superseded generations' in-flight fetches:
@@ -1066,7 +1077,7 @@ class MainActivity : Activity() {
             forecast = null
             forecastFetchedAt = 0L
         }
-        showScreen(currentTab)
+        refreshScreen()
 
         thread { runFetch(gen, target, cachedShown, requestedAt) }
     }
@@ -1129,7 +1140,7 @@ class MainActivity : Activity() {
                 loading = false
                 if (settle) loadInFlight = false
                 introAnimate = animate
-                showScreen(currentTab)
+                refreshScreen()
                 TenkiWidgetProvider.requestUpdate(this)
             }
             return true
@@ -1160,7 +1171,7 @@ class MainActivity : Activity() {
                     forecastFetchedAt = 0L
                     forecastError = primaryError?.message ?: "不明なエラー"
                 }
-                if (currentTab != 2) showScreen(currentTab)
+                if (currentTab != 2) refreshScreen()
             }
         }
 
@@ -1356,7 +1367,7 @@ class MainActivity : Activity() {
             contentDescription = "地点を変更、${city().name}"
             isClickable = true
             isFocusable = true
-            setOnClickListener { showScreen(2) }
+            setOnClickListener { showAreaPicker() }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) })
@@ -1400,10 +1411,16 @@ class MainActivity : Activity() {
 
     // ---------- screens ----------
 
+    /** 新しい予報や時刻の変化で描き直す。地域を選んでいる途中の画面は閉じない。 */
+    private fun refreshScreen() {
+        if (subScreen != SubScreen.AREA) showScreen(currentTab)
+    }
+
     private fun showScreen(idx: Int) {
         (skyView.parent as? ViewGroup)?.removeView(skyView)
         currentTab = idx
         subScreen = SubScreen.NONE
+        (tabBar.parent as View).visibility = View.VISIBLE
         updateBackCallback()
         // The saved Detail scroll position belongs to the Detail visit
         // that produced it; leaving the tab ends that visit.
@@ -1855,7 +1872,7 @@ class MainActivity : Activity() {
             background = ghostBg(4)
             contentDescription = "地点を変更、${city().name}"
             isFocusable = true
-            setOnClickListener { showScreen(2) }
+            setOnClickListener { showAreaPicker() }
         }
         cityButton.setPadding(dp(4), 0, dp(8), 0)
         bar.addView(cityButton)
@@ -2000,7 +2017,7 @@ class MainActivity : Activity() {
             else -> "${dispWord}の外出　${hours.label}"
         }
         val clothingTitle = clothing?.title?.replace(" ＋ ", "＋")?.replace(" ／ ", "か")?.replace("／", "か")
-        val diffHeadline = advice.comparisonDiff?.let { Rules.diffHeadline(it, base) }
+        val diffHeadline = advice.diffHeadline(base)
         val weatherPerson = advice.moodSpec(pres)
         val personSpec = DressUp.load(this).wear(weatherPerson ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0))
         val showParasol = weatherPerson != null && personSpec.held == PersonHeld.PARASOL
@@ -2024,9 +2041,22 @@ class MainActivity : Activity() {
         val vertical = weatherPerson != null && (fontScale() <= 1.2f || roomyColumn) &&
             config.screenWidthDp >= 320 && config.screenHeightDp >= 600 &&
             (headline.big.length <= 7 || config.screenHeightDp >= 710)
-        if (!vertical) col.addView(centered(scope, 14f, sub).apply {
+        // 答えはすべてこの時間で決まるので、その場で変えられるようにする。
+        fun TextView.opensHours() = apply {
+            tag = "home-hours"
+            contentDescription = "$scope、外出する時間を変更"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { pickOutingHours(returnTo = 0) }
+        }
+        if (!vertical) col.addView(centered("$scope ▾", 14f, sub).apply {
+            minHeight = dp(48)
             setPadding(0, dp(6), 0, 0)
-            tighten.add { topPadding(0) }
+            tighten.add {
+                topPadding(0)
+                minHeight = dp(34)
+            }
+            opensHours()
         })
 
         val person = PersonView(this, personSpec)
@@ -2057,7 +2087,7 @@ class MainActivity : Activity() {
             val portrait = CalendarPortrait(
                 this, person, skyView,
                 if (vertical) VerticalCaption(this, headline.big, 36f, ink, true) else null,
-                if (vertical) VerticalCaption(this, scope, 13f, sub, false) else null,
+                if (vertical) VerticalCaption(this, "$scope▾", 13f, sub, false).apply { opensHours() } else null,
                 group?.let(Himekuri::seal), ink
             )
             col.addView(portrait)
@@ -3354,7 +3384,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(48)
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setPadding(0, dp(8), 0, dp(8))
             background = ghostBg(16)
             isClickable = true
             isFocusable = true
@@ -3415,18 +3445,11 @@ class MainActivity : Activity() {
         val oldA11y = previous?.let(::accessibilityFocus)?.tag as? String
         val col = column()
         // No screen title (v0.1.7): the selected tab below already says 設定.
-        col.addView(settingsSectionCard("地点", IconKind.PIN, topMarginDp = 0) {
-            addView(cityChips())
-        })
+        col.addView(settingsActionRow(IconKind.PIN, "地点", city().name, tag = "area") { showAreaPicker() })
 
         val hours = prefs.outingHours()
         col.addView(settingsActionRow(IconKind.CLOCK, "外出する時間", hours.label, tag = "outing-hours") {
-            showOutingHoursPicker(this, hours, isDark) { selected ->
-                settingChanged("outing-hours", "外出する時間を${selected.label}に変更しました")
-                prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
-                TenkiWidgetProvider.requestUpdate(this)
-                showScreen(2)
-            }.also(::trackSettingsDialog)
+            pickOutingHours(returnTo = 2)
         })
 
         val feelValues = listOf(1, 0, -1)
@@ -3870,55 +3893,132 @@ class MainActivity : Activity() {
         return bar
     }
 
-    /** 地点 chips (v0.1.8): 4 per row; selected = solid accent pill, others = outlined quiet pills. */
-    private fun cityChips(): LinearLayout {
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        Cities.list.chunked(if (fontScale() >= 1.3f) 2 else 4).forEachIndexed { rowIdx, rowCities ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            rowCities.forEachIndexed { ci, c ->
-                val selected = city().name == c.name
-                val chip = TextView(this).apply {
-                    text = c.name
-                    textSize = 16f
-                    gravity = Gravity.CENTER
-                    contentDescription = c.name
-                    tag = "地点/${c.name}"
-                    isSelected = selected
-                    isClickable = true
-                    isFocusable = true
-                    minHeight = dp(48)
-                    if (selected) {
-                        background = solidBgStates(accent, 8)
-                        setTextColor(onAccent(accent))
-                        setTypeface(null, Typeface.BOLD)
-                    } else {
-                        background = chipGhostBg()
-                        setTextColor(ink)
-                        setTypeface(null, Typeface.NORMAL)
-                    }
-                    setOnClickListener {
-                        settingChanged("地点/${c.name}", "地点を${c.name}に変更しました")
-                        prefs.edit().putString("city", c.name).apply()
-                        TenkiWidgetProvider.requestUpdate(this@MainActivity)
-                        if (WidgetRefreshWorker.installed(this@MainActivity)) {
-                            WidgetRefreshWorker.refresh(this@MainActivity, replace = true)
-                        }
-                        // A city change supersedes any in-flight load
-                        // (its connections are disconnected, FETCH_REVIEW #2).
-                        loadWeather(force = true)
-                    }
-                }
-                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                if (ci > 0) lp.leftMargin = dp(8)
-                row.addView(chip, lp)
-            }
-            val rlp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            if (rowIdx > 0) rlp.topMargin = dp(8)
-            wrap.addView(row, rlp)
+    /**
+     * 地域選び。初めて開いたときは予報より先にこれだけを見せ、選んだ街の予報を取りに行く。
+     * あとからはホームの地域名と設定から開く。
+     */
+    private fun showAreaPicker() {
+        val selected = ForecastStore.city(prefs)?.name
+        subScreen = SubScreen.AREA
+        updateBackCallback()
+        (tabBar.parent as View).visibility = if (selected == null) View.GONE else View.VISIBLE
+        val col = column()
+        col.addView(TextView(this).apply {
+            text = "どこから出かけますか"
+            textSize = 26f
+            setTextColor(ink)
+            useMincho()
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        })
+        col.addView(TextView(this).apply {
+            text = "いちばん近い街を選んでください"
+            textSize = 15f
+            setTextColor(sub)
+            setPadding(0, dp(8), 0, 0)
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val search = android.widget.EditText(this).apply {
+            tag = "area-search"
+            hint = "街や県の名前"
+            textSize = 16f
+            setTextColor(ink)
+            setHintTextColor(sub)
+            setSingleLine()
+            minHeight = dp(48)
+            background = rule(bottom = true)
+            setPadding(0, dp(8), 0, dp(8))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) = fillAreas(list, s?.toString().orEmpty(), selected)
+            })
         }
-        return wrap
+        col.addView(search, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+        col.addView(list)
+        fillAreas(list, "", selected)
+        // The field takes focus only when tapped, so the keyboard never covers the list on arrival.
+        col.isFocusableInTouchMode = true
+        content.removeAllViews()
+        content.addView(scrollOf(col).apply { tag = "area-picker" })
+    }
+
+    private fun fillAreas(list: LinearLayout, query: String, selected: String?) {
+        list.removeAllViews()
+        val groups = Cities.grouped(query)
+        if (groups.isEmpty()) list.addView(TextView(this).apply {
+            text = "見つかりません。県の名前でも探せます"
+            textSize = 15f
+            setTextColor(sub)
+            setPadding(0, dp(20), 0, 0)
+        })
+        val columns = if (fontScale() >= 1.3f) 2 else 3
+        for ((region, cities) in groups) {
+            list.addView(TextView(this).apply {
+                text = region
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(sub)
+                setPadding(0, dp(20), 0, 0)
+                if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            })
+            for (rowCities in cities.chunked(columns)) {
+                val row = LinearLayout(this)
+                for (i in 0 until columns) {
+                    val cell = rowCities.getOrNull(i)?.let { areaChip(it, it.name == selected) } ?: View(this)
+                    row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (i > 0) leftMargin = dp(8)
+                    })
+                }
+                list.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) })
+            }
+        }
+    }
+
+    private fun areaChip(area: City, selected: Boolean) = TextView(this).apply {
+        text = area.name
+        textSize = 16f
+        gravity = Gravity.CENTER
+        contentDescription = "${area.name}、${area.prefecture}"
+        tag = "地点/${area.name}"
+        isSelected = selected
+        isClickable = true
+        isFocusable = true
+        minHeight = dp(48)
+        background = if (selected) solidBgStates(accent, 8) else chipGhostBg()
+        setTextColor(if (selected) onAccent(accent) else ink)
+        setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        setOnClickListener {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+            prefs.edit().putString("city", area.name).apply()
+            TenkiWidgetProvider.requestUpdate(this@MainActivity)
+            if (WidgetRefreshWorker.installed(this@MainActivity)) {
+                WidgetRefreshWorker.refresh(this@MainActivity, replace = true)
+            }
+            // 選んだ街の答えをすぐ見せる。A city change supersedes any in-flight load (FETCH_REVIEW #2).
+            currentTab = 0
+            subScreen = SubScreen.NONE
+            loadWeather(force = true)
+            // 初回は地域が決まるまで時刻の見張りを始めていない。
+            checkForecastTime()
+        }
+    }
+
+    /** ホームの「今から22時の帰宅まで」と設定から開く、外出する時間の選択。 */
+    private fun pickOutingHours(returnTo: Int) {
+        val hours = prefs.outingHours()
+        showOutingHoursPicker(this, hours, isDark) { selected ->
+            settingChanged("outing-hours", "外出する時間を${selected.label}に変更しました")
+            prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
+            TenkiWidgetProvider.requestUpdate(this)
+            if (returnTo == 0) showCachedForecast(city())
+            showScreen(returnTo)
+        }.also(::trackSettingsDialog)
     }
 
     private fun chipGhostBg(): StateListDrawable = StateListDrawable().apply {
