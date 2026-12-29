@@ -31,9 +31,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -459,6 +458,14 @@ class MainActivity : Activity() {
          */
         internal var nowMillis: () -> Long = System::currentTimeMillis
 
+        internal var fetchForecast: (ForecastSource, City, () -> Boolean, (HttpURLConnection) -> Unit) -> String =
+            { source, city, cancelled, register ->
+                when (source) {
+                    ForecastSource.PRIMARY -> WeatherApi.fetchText(city, cancelled, register)
+                    ForecastSource.BACKUP -> MetApi.fetchText(city, cancelled, register)
+                }
+            }
+
         /**
          * Test seam (v0.1.51), the same pattern as [nowMillis]: the
          * factory for the on-device AI client behind Home's
@@ -615,6 +622,7 @@ class MainActivity : Activity() {
     private var settingsGen = 0
 
     private var forecast: Forecast? = null
+    private var displayedDates: ForecastDates? = null
     private var forecastError: String? = null
     private var loading = false
     private var currentTab = 0
@@ -628,7 +636,8 @@ class MainActivity : Activity() {
     }
 
     private fun shouldInterceptBack(): Boolean =
-        subScreen != SubScreen.NONE || currentTab != 0
+        if (subScreen == SubScreen.AREA) ForecastStore.city(prefs) != null
+        else subScreen != SubScreen.NONE || currentTab != 0
 
     private fun updateBackCallback() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
@@ -662,13 +671,6 @@ class MainActivity : Activity() {
             super.onBackPressed()
         }
     }
-    /**
-     * Set when fresh data is on its way in; the next Home build stages
-     * its elements in (conclusion -> chips -> small lines). Tab
-     * switches rebuild Home with this false, so returning to the tab
-     * never replays the intro (v0.1.7, minimal-information 原則6).
-     */
-    private var introAnimate = true
     /** Keep the hourly disclosure open across screen rebuilds within the session. */
     private var detailExpanded = false
     /** Home and Detail share the selected departure date for this outing. */
@@ -710,8 +712,14 @@ class MainActivity : Activity() {
         if (resumed && !loadInFlight) {
             val previousTime = forecastFetchedAt
             val previousSource = backupMode
+            val previousDays = displayedDates
             val area = ForecastStore.city(prefs) ?: return@Runnable
-            if (showCachedForecast(area) && (forecastFetchedAt != previousTime || backupMode != previousSource)) {
+            val available = showCachedForecast(area)
+            if (forecastFetchedAt != previousTime || backupMode != previousSource || displayedDates != previousDays) {
+                if (!available) {
+                    loadWeather()
+                    return@Runnable
+                }
                 staleCache = false
                 forecastError = null
                 if (currentTab != 2) refreshScreen()
@@ -774,18 +782,17 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         rootLayout.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val stackedTabs = fontScale() >= 1.3f
+        val stackedTabs = fontScale() >= 1.4f || resources.configuration.screenWidthDp / fontScale() < 265
         val tabWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            if (stackedTabs) setPadding(dp(16), dp(6), dp(16), dp(12))
-            else setPadding(dp(12), dp(2), dp(12), dp(4))
+            setPadding(dp(12), dp(2), dp(12), dp(4))
         }
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(5), dp(5), dp(5), dp(5))
             background = rule(withAlpha(ink, 100))
         }
-        val names = listOf("ホーム", "数値で見る", "設定")
+        val names = listOf("ホーム", "予報", "設定")
         val tabIcons = listOf(IconKind.HOME, IconKind.CHART, IconKind.SLIDERS)
         tabButtons = names.mapIndexed { i, name ->
             val label = TextView(this).apply {
@@ -809,11 +816,8 @@ class MainActivity : Activity() {
             root.addView(label)
             TabButton(root, icon, label)
         }
-        tabButtons.forEachIndexed { index, button ->
-            // Reserve space for 数値で見る on narrow handsets.
-            val narrow = resources.configuration.screenWidthDp < 350
-            val weight = if (narrow && index == 1) 1.2f else 1f
-            tabBar.addView(button.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight))
+        tabButtons.forEach { button ->
+            tabBar.addView(button.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         tabWrap.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         rootLayout.addView(tabWrap)
@@ -839,7 +843,7 @@ class MainActivity : Activity() {
         rootLayout.requestApplyInsets()
         applyBackground()
 
-        loadWeather()
+        loadWeather(reuseFresh = intent.action != ACTION_REFRESH_WIDGET)
     }
 
     private fun selectWidgetOuting(intent: Intent): Boolean {
@@ -857,9 +861,14 @@ class MainActivity : Activity() {
 
     private var settingsDialog: android.app.Dialog? = null
 
-    private fun trackSettingsDialog(dialog: android.app.Dialog) {
+    private fun trackSettingsDialog(dialog: android.app.Dialog, onClose: () -> Unit = {}) {
         settingsDialog = dialog
-        dialog.setOnDismissListener { if (settingsDialog === dialog) settingsDialog = null }
+        dialog.setOnDismissListener {
+            if (settingsDialog === dialog) {
+                settingsDialog = null
+                onClose()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -868,30 +877,20 @@ class MainActivity : Activity() {
             settingsDialog?.dismiss()
         }
         if (ForecastStore.city(prefs) == null) return
-        if (selectWidgetOuting(intent)) {
-            showCachedForecast(city())
+        if (intent.hasExtra(EXTRA_OUTING_DATE)) {
+            selectWidgetOuting(intent)
+            val available = showCachedForecast(city())
             showScreen(0)
+            if (!available) loadWeather()
         } else if (intent.action == ACTION_REFRESH_WIDGET) {
             showScreen(0)
             loadWeather()
         }
     }
 
-    /**
-     * Rotation / dark-mode flips no longer recreate this activity
-     * (android:configChanges in the manifest, BUG_REVIEW #6): the
-     * fetched forecast, the current tab and the fold state live in
-     * fields, so they simply survive, and a pure size change needs
-     * nothing — the hierarchy stays, scroll positions stay, and
-     * SkyView redraws itself at the new size. Since v0.1.41 a
-     * dark-mode flip needs nothing either: no color in the app
-     * reads uiMode anymore (the scene comes from the sky itself),
-     * so there is nothing to re-bake. The override stays only to
-     * document that this is deliberate.
-     */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (currentTab == 0 && subScreen == SubScreen.NONE && forecast != null) showScreen(0)
+        if (currentTab != 2 && subScreen == SubScreen.NONE && forecast != null) refreshScreen()
     }
 
     override fun onResume() {
@@ -931,16 +930,11 @@ class MainActivity : Activity() {
         val refreshDue = now - maxOf(forecastFetchedAt, lastAttemptAt) >= ForecastStore.REFRESH_MS
         applyBackground()
         val reload = (calendarChanged || expired || refreshDue) && !loadInFlight
-        if (!reload && (boundary || hourChanged)) showCachedForecast(city())
-        if (reload) {
+        val lostCoverage = !reload && (boundary || hourChanged) && !showCachedForecast(city())
+        if (reload || lostCoverage) {
             loadWeather()
         } else if (calendarChanged || boundary || (hourChanged && currentTab != 2) || bakedSceneDark?.let { it != isDark } == true) {
-            if (currentTab == 1) detailScrollView?.let { detailScrollY = it.scrollY }
-            val scrollY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
-            refreshScreen()
-            if (scrollY > 0 && !boundary && !calendarChanged) {
-                content.findViewWithTag<ScrollView>("home-scroll")?.let { it.post { it.scrollTo(0, scrollY) } }
-            }
+            refreshScreen(keepPosition = !boundary && !calendarChanged)
         }
         clockHandler.removeCallbacks(checkTime)
         val nextHour = local.withMinute(0).withSecond(0).withNano(0).plusHours(1)
@@ -1017,78 +1011,49 @@ class MainActivity : Activity() {
     /** How long the primary source gets before the backup hedges in (FETCH_REVIEW #6). */
     private val hedgeDelayMs = 8_000L
 
-    /**
-     * Upper bound for letting a hedged backup finish in the background
-     * after the primary already won, so its response can still be kept
-     * as the backup cache. The backup's own 20 s budget ends it sooner
-     * in practice.
-     */
-    private val backupDrainMs = 25_000L
-
-    /**
-     * Loads the current city's forecast.
-     *
-     * Display order (FETCH_REVIEW #3): a fresh (< 24 h) cache for the
-     * current city goes on screen *immediately* — no spinner — and the
-     * network fetch replaces it when it lands (without replaying the
-     * intro staging). Only with nothing cached does the spinner show.
-     *
-     * Fetch order: Open-Meteo -> MET Norway (backup) -> error screen.
-     * Some networks are rejected by the free Open-Meteo endpoint
-     * (HTTP 403) while MET Norway answers fine, so a single source is
-     * not enough. If Open-Meteo is still running after [hedgeDelayMs],
-     * MET starts in parallel and the first success takes the screen
-     * (FETCH_REVIEW #6); a backup that wins is still replaced by the
-     * primary when the primary lands, because only the primary
-     * carries yesterday and precipitation probability.
-     *
-     * [force] (a city change) supersedes an in-flight load: the old
-     * generation's live connections are disconnected (FETCH_REVIEW
-     * #2). Without [force], a call while a load is in flight is
-     * ignored — the retry-hammering guard.
-     */
-    private fun loadWeather(force: Boolean = false) {
+    /** Only an explicit city change supersedes an in-flight request. */
+    private fun loadWeather(force: Boolean = false, reuseFresh: Boolean = false) {
         if (ForecastStore.city(prefs) == null) {
             showAreaPicker()
             return
         }
         if (loadInFlight && !force) return
+        val target = city()
+        val requestedAt = nowMillis()
+        val cachedShown = showCachedForecast(target)
+        if (reuseFresh && cachedShown && requestedAt - forecastFetchedAt < 10 * 60_000L &&
+            displayedDates?.let { it.activeAvailable && it.nextAvailable } == true) {
+            loading = false
+            refreshScreen()
+            return
+        }
         val gen = ++loadGeneration
-        // Actually stop the superseded generations' in-flight fetches:
-        // disconnecting their connections aborts the reads instead of
-        // letting them run out their budgets in the background.
         for (old in liveConnections.keys.toList()) {
             if (old != gen) stopGeneration(old)
         }
         loadInFlight = true
         forecastError = null
         staleCache = false
-        detailScrollY = 0
-        val target = city()
-        val requestedAt = nowMillis()
         lastAttemptAt = requestedAt
-
-        // Cache-first display (FETCH_REVIEW #3). The intro staging is
-        // not replayed for a cache display, nor for its replacement.
-        val cachedShown = showCachedForecast(target)
-        introAnimate = !cachedShown
         loading = !cachedShown
         if (!cachedShown) {
             forecast = null
             forecastFetchedAt = 0L
         }
-        refreshScreen()
+        refreshScreen(keepPosition = !force)
 
-        thread { runFetch(gen, target, cachedShown, requestedAt) }
+        thread { runFetch(gen, target, requestedAt) }
     }
 
     private fun showCachedForecast(target: City): Boolean {
         val now = nowMillis()
-        val active = ForecastTarget.widget(prefs, now)
-        val local = Instant.ofEpochMilli(now).atZone(WidgetSnapshot.tokyo)
-        val date = forecastSelection.preferredDate(local.toLocalDate(), local.toLocalTime(), active.hours)
-        val record = ForecastStore.latest(prefs, target, now, active.copy(date = date))
-            ?: ForecastStore.latest(prefs, target, now) ?: return false
+        val (days, record) = forecastSelection.load(target, now) ?: run {
+            forecast = null
+            displayedDates = null
+            forecastFetchedAt = 0L
+            return false
+        }
+        displayedDates = days
         forecast = record.forecast
         forecastFetchedAt = record.fetchedAt
         backupMode = record.source == ForecastSource.BACKUP
@@ -1098,203 +1063,82 @@ class MainActivity : Activity() {
         return true
     }
 
-    /**
-     * The fetch choreography for one load generation, on a background
-     * thread. The primary source runs on its own thread so the backup
-     * can hedge in parallel when the primary is slow (FETCH_REVIEW
-     * #6); this thread only orchestrates and applies results. Every
-     * stage re-checks the generation before parsing and before
-     * touching the UI, so a superseded generation can neither write a
-     * cache nor paint the screen.
-     */
-    private fun runFetch(gen: Int, target: City, cachedShown: Boolean, requestedAt: Long) {
-        fun current() = gen == loadGeneration
-        val isCancelled = { !current() }
-        val register: (HttpURLConnection) -> Unit = { conn ->
-            registerConnection(gen, conn)
-        }
-        var shown = cachedShown
-        var primaryError: Exception? = null
+    private data class Response(val source: ForecastSource, val result: Result<String>)
 
-        // Applies a fetched forecast on the UI thread. [animate] is
-        // true only for the first thing this generation shows when no
-        // cache preceded it — replacements never replay the intro.
-        // [settle] releases the load-in-flight guard in the same UI
-        // pass, so a retry tap can never slip in between the flag and
-        // the screen update.
-        fun saveAndShow(body: String, source: ForecastSource, settle: Boolean): Boolean {
-            if (!current()) return false
-            try {
-                ForecastStore.save(prefs, target, source, body, requestedAt, nowMillis())
+    /** Try the secondary source immediately on unusable data, or concurrently if the primary is slow. */
+    private fun runFetch(gen: Int, target: City, requestedAt: Long) {
+        val responses = LinkedBlockingQueue<Response>()
+        val cancelled = { gen != loadGeneration }
+        val register = { connection: HttpURLConnection -> registerConnection(gen, connection) }
+        fun start(source: ForecastSource) = thread {
+            val response = try {
+                Result.success(fetchForecast(source, target, cancelled, register))
             } catch (e: Exception) {
-                if (source == ForecastSource.PRIMARY) primaryError = e
+                Result.failure(e)
+            }
+            responses.offer(Response(source, response))
+        }
+
+        var primaryError: String? = null
+        var alternativeSaved = false
+        fun accept(response: Response): Boolean {
+            if (cancelled()) return false
+            val saved = try {
+                ForecastStore.saveForOuting(prefs, target, response.source, response.result.getOrThrow(),
+                    requestedAt, nowMillis())
+            } catch (e: Exception) {
+                if (response.source == ForecastSource.PRIMARY) primaryError = e.message
                 return false
             }
-            val animate = !shown
-            shown = true
-            runOnUiThread {
-                if (!current()) return@runOnUiThread
-                // A widget fetch may have finished first. Always publish the newest stored generation.
-                showCachedForecast(target)
-                staleCache = false
-                loading = false
-                if (settle) loadInFlight = false
-                introAnimate = animate
-                refreshScreen()
-                TenkiWidgetProvider.requestUpdate(this)
-            }
-            return true
+            alternativeSaved = !saved.preferredAvailable
+            return saved.preferredAvailable
         }
 
-        fun showPrimary(body: String, settle: Boolean) = saveAndShow(body, ForecastSource.PRIMARY, settle)
-        fun showBackup(body: String, settle: Boolean) = saveAndShow(body, ForecastSource.BACKUP, settle)
-
-        // This generation is fully settled with data on screen.
-        fun finishOk() {
-            stopGeneration(gen)
+        fun render(done: Boolean) = runOnUiThread {
+            if (cancelled()) return@runOnUiThread
+            val available = showCachedForecast(target)
+            if (!done && !available) return@runOnUiThread
+            loadInFlight = !done
+            loading = false
+            staleCache = done && available && forecastFetchedAt < requestedAt
+            forecastError = if (available) null else primaryError ?: "外出時間の予報がありません"
+            if (currentTab != 2) refreshScreen()
+            if (available) TenkiWidgetProvider.requestUpdate(this)
         }
 
-        // Both sources failed (or their bodies did not parse). A cache
-        // display, if one is up, stays — now with the stale note. With
-        // nothing shown, the error screen carries the primary's reason.
-        fun finishWithFailure() {
-            stopGeneration(gen)
-            runOnUiThread {
-                if (!current()) return@runOnUiThread
-                loading = false
-                loadInFlight = false
-                if (showCachedForecast(target)) {
-                    staleCache = true
-                    introAnimate = false
-                } else {
-                    forecast = null
-                    forecastFetchedAt = 0L
-                    forecastError = primaryError?.message ?: "不明なエラー"
-                }
-                if (currentTab != 2) refreshScreen()
-            }
-        }
-
-        // 1) Primary source, on its own thread so the backup can be
-        // started in parallel if the primary drags (the hedge below).
-        val primaryText = AtomicReference<String?>(null)
-        val primaryErr = AtomicReference<Exception?>(null)
-        val primaryDone = CountDownLatch(1)
-        val eitherDone = CountDownLatch(1)
-        thread {
-            try {
-                primaryText.set(WeatherApi.fetchText(target, isCancelled, register))
-            } catch (e: Exception) {
-                primaryErr.set(e)
-            } finally {
-                primaryDone.countDown()
-                eitherDone.countDown()
-            }
-        }
-
-        if (primaryDone.await(hedgeDelayMs, TimeUnit.MILLISECONDS)) {
-            // The primary answered (or failed) quickly: no hedge.
-            if (!current()) { stopGeneration(gen); return }
-            val text = primaryText.get()
-            if (text != null && showPrimary(text, settle = true)) { finishOk(); return }
-            if (text == null) primaryError = primaryErr.get()
-            // Serial backup, as before.
-            val bText = try {
-                MetApi.fetchText(target, isCancelled, register)
-            } catch (ignored: Exception) {
-                null
-            }
-            if (!current()) { stopGeneration(gen); return }
-            if (bText != null && showBackup(bText, settle = true)) { finishOk(); return }
-            finishWithFailure()
-            return
-        }
-
-        // 2) Hedge (FETCH_REVIEW #6): the primary is still running
-        // after hedgeDelayMs, so the backup starts in parallel and the
-        // first success takes the screen.
-        if (!current()) { stopGeneration(gen); return }
-        val backupText = AtomicReference<String?>(null)
-        val backupDone = CountDownLatch(1)
-        thread {
-            try {
-                backupText.set(MetApi.fetchText(target, isCancelled, register))
-            } catch (ignored: Exception) {
-                // the orchestrator reads the (missing) result below
-            } finally {
-                backupDone.countDown()
-                eitherDone.countDown()
-            }
-        }
-
-        eitherDone.await()
-        if (!current()) { stopGeneration(gen); return }
-
-        // The primary is in (it may have finished first, or during the
-        // same instant as the backup): it wins the screen outright.
-        primaryText.get()?.let { text ->
-            if (showPrimary(text, settle = true)) {
-                // The backup may still be running. Let it drain in the
-                // background and keep a successful response as the
-                // backup cache — it never touches the screen.
-                if (backupDone.await(backupDrainMs, TimeUnit.MILLISECONDS) && current()) {
-                    backupText.get()?.let { bText ->
-                        try {
-                            ForecastStore.save(prefs, target, ForecastSource.BACKUP, bText,
-                                requestedAt, nowMillis())
-                        } catch (ignored: Exception) {
-                            // an unparsable backup response is not cached
-                        }
-                    }
-                }
-                finishOk()
+        try {
+            start(ForecastSource.PRIMARY)
+            val early = responses.poll(hedgeDelayMs, TimeUnit.MILLISECONDS)
+            if (cancelled()) return
+            if (early != null && accept(early)) {
+                render(done = true)
                 return
             }
-        }
-
-        // The backup got in first: it takes the screen now, and the
-        // primary — still running — replaces it when it lands (its
-        // data carries yesterday and precipitation probability, and
-        // the swap clears the "予備のデータ" note via backupMode).
-        backupText.get()?.let { text ->
-            if (showBackup(text, settle = false)) {
-                primaryDone.await()
-                if (!current()) { stopGeneration(gen); return }
-                val pText = primaryText.get()
-                val replaced = pText != null && showPrimary(pText, settle = true)
-                if (!replaced) {
-                    // The primary failed (or its body did not parse):
-                    // the backup display stays as this generation's
-                    // result; just release the guard.
-                    if (primaryError == null) primaryError = primaryErr.get()
-                    runOnUiThread { if (current()) loadInFlight = false }
+            if (cancelled()) return
+            start(ForecastSource.BACKUP)
+            if (alternativeSaved) render(done = false)
+            if (early == null) {
+                val first = responses.take()
+                val usable = accept(first)
+                if (cancelled()) return
+                if (usable && first.source == ForecastSource.PRIMARY) {
+                    render(done = true)
+                    // A late backup can still help tomorrow. The store respects request ordering.
+                    responses.poll(25, TimeUnit.SECONDS)?.let(::accept)
+                    return
                 }
-                finishOk()
-                return
+                render(done = false)
             }
+            if (cancelled()) return
+            accept(responses.take())
+            render(done = true)
+        } finally {
+            stopGeneration(gen)
         }
-
-        // The first finisher failed and the other was still running:
-        // wait for the other one, then take whichever succeeded.
-        primaryDone.await()
-        backupDone.await()
-        if (!current()) { stopGeneration(gen); return }
-        primaryText.get()?.let { text ->
-            if (showPrimary(text, settle = true)) { finishOk(); return }
-        }
-        backupText.get()?.let { text ->
-            if (showBackup(text, settle = true)) { finishOk(); return }
-        }
-        if (primaryError == null) primaryError = primaryErr.get()
-        finishWithFailure()
     }
 
     private fun todayStr(): String =
         todayTokyo().format(DateTimeFormatter.ISO_LOCAL_DATE)
-
-    private fun shiftedStr(days: Long): String =
-        todayTokyo().plusDays(days)
-            .format(DateTimeFormatter.ISO_LOCAL_DATE)
 
     // ---------- state screens ----------
 
@@ -1347,7 +1191,7 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         col.addView(TextView(this).apply {
-            text = if (network) "予報を取得できませんでした" else "予報がまだありません"
+            text = if (network) "${city().name}の予報を取得できません" else "${city().name}の予報がまだありません"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(ink)
@@ -1356,7 +1200,7 @@ class MainActivity : Activity() {
         })
         col.addView(primaryButton("もう一度試す") { loadWeather() })
         col.addView(TextView(this).apply {
-            text = "地点を変更（${city().name}）"
+            text = "地点を変更"
             textSize = 14f
             setTextColor(ink)
             gravity = Gravity.CENTER
@@ -1387,9 +1231,11 @@ class MainActivity : Activity() {
         }
         val pb = ProgressBar(this)
         pb.indeterminateDrawable?.setColorFilter(accent, PorterDuff.Mode.SRC_IN)
-        col.addView(pb)
+        col.addView(pb, LinearLayout.LayoutParams(dp(36), dp(36)))
         col.addView(TextView(this).apply {
-            text = "予報を取得しています"
+            text = "${city().name}の予報を取得中…"
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             textSize = 16f
             setTextColor(sub)
             setPadding(0, dp(16), 0, 0)
@@ -1412,8 +1258,20 @@ class MainActivity : Activity() {
     // ---------- screens ----------
 
     /** 新しい予報や時刻の変化で描き直す。地域を選んでいる途中の画面は閉じない。 */
-    private fun refreshScreen() {
-        if (subScreen != SubScreen.AREA) showScreen(currentTab)
+    private fun refreshScreen(keepPosition: Boolean = true) {
+        if (subScreen != SubScreen.NONE) return
+        val homeY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
+        if (currentTab == 1) detailScrollY = if (keepPosition) detailScrollView?.scrollY ?: 0 else 0
+        val horizontal = listOf("hourly-strip", "hourly-table").associateWith {
+            content.findViewWithTag<View>(it)?.scrollX ?: 0
+        }
+        showScreen(currentTab)
+        if (keepPosition) {
+            content.findViewWithTag<View>("home-scroll")?.takeIf { homeY > 0 }?.let { it.post { it.scrollTo(0, homeY) } }
+            horizontal.forEach { (tag, x) ->
+                if (x > 0) content.findViewWithTag<View>(tag)?.let { it.post { it.scrollTo(x, 0) } }
+            }
+        }
     }
 
     private fun showScreen(idx: Int) {
@@ -1424,7 +1282,10 @@ class MainActivity : Activity() {
         updateBackCallback()
         // The saved Detail scroll position belongs to the Detail visit
         // that produced it; leaving the tab ends that visit.
-        if (idx != 1) detailScrollY = 0
+        if (idx != 1) {
+            detailScrollY = 0
+            detailScrollView = null
+        }
         applyBackground()
         // Everything baked below reads the scene as of this moment.
         bakedSceneDark = isDark
@@ -1665,7 +1526,7 @@ class MainActivity : Activity() {
             text = "生成中…"
             textSize = 15f; setTextColor(sub)
             setPadding(0, dp(8), 0, 0)
-            lineHeight = dp(24)
+            if (fontScale() <= 1f) lineHeight = dp(24)
         }
         card.addView(body)
         return ExplainCard(card, body)
@@ -1848,7 +1709,8 @@ class MainActivity : Activity() {
     }
 
     private fun dates(f: Forecast, now: LocalDateTime = nowTokyo()): ForecastDates =
-        forecastSelection.resolve(f, now.toLocalDate(), now.toLocalTime(), prefs.outingHours())
+        displayedDates?.takeIf { f === forecast }
+            ?: forecastSelection.resolve(f, now.toLocalDate(), now.toLocalTime(), prefs.outingHours())
 
     private fun dayWord(date: LocalDate): String = when (date) {
         todayTokyo() -> "今日"
@@ -1858,14 +1720,16 @@ class MainActivity : Activity() {
 
     private fun forecastHeader(days: ForecastDates): LinearLayout {
         val largeType = fontScale() >= 1.5f
+        val width = resources.configuration.screenWidthDp / fontScale()
+        val stacked = largeType && (days.active < todayTokyo() || width < 180 || city().name.length > 3)
         val bar = LinearLayout(this).apply {
-            orientation = if (largeType) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val cityButton = TextView(this).apply {
             text = "${city().name} ▾"
             textSize = 14f; setTextColor(sub)
-            minHeight = dp(54); gravity = Gravity.CENTER
+            minWidth = dp(48); minHeight = dp(54); gravity = Gravity.CENTER
             // Same face as Settings' city chips: a visible edge says
             // "this is a button" (the ghost face is transparent at rest).
             setTypeface(null, Typeface.BOLD)
@@ -1886,7 +1750,7 @@ class MainActivity : Activity() {
         val hours = prefs.outingHours()
         for (date in listOf(days.active, days.next)) {
             val chosen = date == days.selected
-            val enabled = date == days.active || days.nextAvailable
+            val enabled = if (date == days.active) days.activeAvailable else days.nextAvailable
             val word = when {
                 !afterMidnight -> dayWord(date)
                 date == days.active -> "帰宅まで"
@@ -1898,6 +1762,7 @@ class MainActivity : Activity() {
             } else "$word ${Rules.dateLabel(date.toString())}"
             val button = TextView(this).apply {
                 text = when {
+                    chosen && !afterMidnight && largeType -> "$word\n${date.monthValue}/${date.dayOfMonth}"
                     chosen -> dateLabel
                     afterMidnight && date == days.next && largeType -> "次の\n外出"
                     else -> word
@@ -1907,7 +1772,8 @@ class MainActivity : Activity() {
                 setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
                 alpha = if (enabled) 1f else 0.45f
                 gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48)
-                setPadding(dp(8), 0, dp(8), 0)
+                val edge = dp(if (largeType) 2 else 8)
+                setPadding(edge, 0, edge, 0)
                 background = ghostBg(4)
                 if (chosen) foreground = rule(vermilion, bottom = true, weight = 3)
                 contentDescription = if (afterMidnight) "${dateLabel.replace('\n', ' ')}の天気を見る" else "${word}の天気を見る"
@@ -1950,7 +1816,22 @@ class MainActivity : Activity() {
             })
         }
         bar.background = rule(bottom = true)
-        return bar
+        if (days.selected == days.preferred) return bar
+        val missing = when {
+            afterMidnight && !days.activeAvailable -> "帰宅まで"
+            afterMidnight -> "次の外出"
+            else -> dayWord(days.preferred)
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bar)
+            addView(TextView(this@MainActivity).apply {
+                text = "${missing}の予報がないため、${dayWord(days.selected)}の予報を表示中"
+                textSize = 14f
+                setTextColor(ink)
+                setPadding(0, dp(6), 0, dp(6))
+            })
+        }
     }
 
     /** ホームが表示する日の判定。着せ替えのプレビューも同じものを使う。 */
@@ -1970,14 +1851,32 @@ class MainActivity : Activity() {
         return homeAdvice(f, now).moodSpec(Rules.pressure(day, sensitivity()))
     }
 
+    private fun freshness() = TextView(this).apply {
+        val at = DateTimeFormatter.ofPattern("M/d H:mm", java.util.Locale.JAPAN)
+            .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(forecastFetchedAt))
+        val status = when {
+            loadInFlight -> "更新中…"
+            staleCache -> "更新失敗・再試行"
+            else -> "更新"
+        }
+        text = listOfNotNull("${at}取得", "予備の予報".takeIf { backupMode }, status).joinToString(" ・ ")
+        tag = "home-freshness"
+        isFocusable = true
+        minHeight = dp(48)
+        gravity = Gravity.CENTER_VERTICAL
+        background = ghostBg(8)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        textSize = 13f
+        setTextColor(if (staleCache) ink else sub)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (!loadInFlight) setOnClickListener { loadWeather() }
+    }
+
     private fun showHome(f: Forecast) {
         val now = nowTokyo()
-        val calendarDate = now.toLocalDate()
         val hours = prefs.outingHours()
         val days = dates(f, now)
         val date = days.selected
-        val tomorrowMode = date == calendarDate.plusDays(1)
-        val nightNoTomorrow = days.missingAutomaticNext
         val dispWord = dayWord(date)
         val advice = homeAdvice(f, now)
         val base = comparisonBase(date, now)
@@ -1997,10 +1896,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(12))
         }
-
-        // Element groups are staged in, in importance order, when
-        // fresh data has just arrived (stageIn below).
-        val intro = mutableListOf<View>()
 
         // 全身が収まらないときに順に詰める手順（HomeScrollView が使う）。
         val tighten = mutableListOf<() -> Unit>()
@@ -2052,17 +1947,16 @@ class MainActivity : Activity() {
         if (!vertical) col.addView(centered("$scope ▾", 14f, sub).apply {
             minHeight = dp(48)
             setPadding(0, dp(6), 0, 0)
-            tighten.add {
-                topPadding(0)
-                minHeight = dp(34)
-            }
+            tighten.add { topPadding(0) }
             opensHours()
         })
 
         val person = PersonView(this, personSpec)
         // Tapping the figure opens its introduction (v0.1.50).
         person.foreground = ghostBg(24)
-        person.setOnClickListener { showPersonIntro(personSpec) }
+        weatherPerson?.let { outfit ->
+            person.setOnClickListener { showPersonIntro(outfit, date) }
+        }
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
             if (personSpec.top != DressTop.AUTO) append("、").append(personSpec.top.label)
@@ -2080,6 +1974,7 @@ class MainActivity : Activity() {
                 PersonHead.NONE -> Unit
             }
             if (personSpec.mood == PersonMood.WIND && personSpec.visibleHead != PersonHead.NONE) append("、帽子が風に飛ばされている")
+            append("、人物と着せ替えを見る")
         }
         val padRatio = PersonFigure.padTopRatio(personSpec)
         if (weatherPerson != null) {
@@ -2091,14 +1986,10 @@ class MainActivity : Activity() {
                 group?.let(Himekuri::seal), ink
             )
             col.addView(portrait)
-            intro.add(portrait)
         }
 
-        val headlineGroup = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
         val headlineFit = fitHeadline(headline.big, HEADLINE_SIZE_MAX_SP, HEADLINE_SIZE_MIN_SP)
-        if (!vertical) headlineGroup.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
+        if (!vertical) col.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
             tag = "home-headline"
             useMincho()
             setPadding(0, dp(8), 0, 0)
@@ -2106,6 +1997,8 @@ class MainActivity : Activity() {
             tighten.add { topPadding(0) }
             shrinkHeadlines.add { textSize = headlineFit.sizeSp * COMPACT_HEADLINE_SCALE }
         })
+        val headlineGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val answersFirst = fontScale() >= COMPACT_MAX_FONT_SCALE && config.screenHeightDp < 800
         headlineGroup.addView(centered(headline.sub, 15f, sub).apply {
             tag = "home-subline"
             setPadding(0, dp(2), 0, 0)
@@ -2126,15 +2019,7 @@ class MainActivity : Activity() {
                 tighten.add { topPadding(0) }
             })
         }
-        // ---- 今日のひとこと (v0.1.51): the day's one AI line, at
-        // the foot of the headline block. It is built from the day's
-        // measured facts only, and the core answers (diff /
-        // pressure / clothing / umbrella / sunscreen) stay
-        // rule-based whatever the AI does. The row starts hidden
-        // and appears only when the on-device AI actually produced
-        // a validated sentence — on every other device or day Home
-        // is exactly what it was: the fallback is "no line", never
-        // a substitute sentence (docs/FEATURE_v0.1.51.md). ----
+        // Only a validated sentence may appear below the rule-based answers.
         val feelTemps = advice.decisionEntries.map { it.apparent }.filter(Double::isFinite)
         val facts = DayFacts(
             dayWord = dispWord,
@@ -2160,11 +2045,7 @@ class MainActivity : Activity() {
             },
             answer = listOfNotNull(headline.big, clothingTitle).joinToString("、")
         )
-        val hitokoto = hitokotoRow()
-        headlineGroup.addView(hitokoto.root)
-        loadAiComment(facts, hitokoto)
-        col.addView(headlineGroup)
-        intro.add(headlineGroup)
+        if (!answersFirst) col.addView(headlineGroup)
 
         val rainTiming = umb?.takeIf { it.level != Rules.UmbrellaLevel.NONE }?.note.orEmpty()
         val sunChip = (sun?.title ?: "UVは未取得").removePrefix("日焼け止めは").removePrefix("日焼け止め")
@@ -2192,10 +2073,7 @@ class MainActivity : Activity() {
                 setColor(withAlpha(ink, 65))
                 setSize(-1, dp(1))
             }
-            foreground = ghostBg(4)
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            isClickable = true
-            setOnClickListener { showScreen(1) }
         }
         fun addAnswer(row: LinearLayout) {
             answers.addView(row)
@@ -2229,11 +2107,11 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) }
         col.addView(answers, answersLp)
+        if (answersFirst) col.addView(headlineGroup)
         tighten.add {
             answers.setPadding(dp(4), dp(2), dp(4), dp(2))
             answersLp.topMargin = dp(4)
         }
-        intro.add(answers)
         advice.returnContrast?.let {
             val line = smallLine(IconKind.MOON, "帰宅時", it, ink)
             line.setPadding(0, dp(8), 0, 0)
@@ -2254,65 +2132,17 @@ class MainActivity : Activity() {
             lines.addView(v)
             lineCount++
         }
-        if (backupMode) {
-            // The source notes live in the small-lines area now
-            // (v0.1.13): same quiet voice as before, no longer
-            // competing with the conclusion at the top.
-            addLine(TextView(this).apply {
-                text = "予備のデータで表示しています"
-                textSize = 13f; setTextColor(sub)
-            })
-        }
-        if (staleCache) {
-            // The cache-first display's background refresh failed
-            // (FETCH_REVIEW #3): say so quietly. Cleared the moment
-            // fresh data replaces the cache.
-            addLine(TextView(this).apply {
-                val acquired = DateTimeFormatter.ofPattern("M/d H:mm", java.util.Locale.JAPAN)
-                    .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(forecastFetchedAt))
-                text = "${acquired}取得の予報 ・ 再取得"
-                isFocusable = true
-                minHeight = dp(48)
-                gravity = Gravity.CENTER_VERTICAL
-                setOnClickListener { loadWeather(force = true) }
-                textSize = 13f; setTextColor(sub)
-            })
-        } else if (forecastFetchedAt > 0L) {
-            addLine(TextView(this).apply {
-                val acquired = DateTimeFormatter.ofPattern("M/d H:mm", java.util.Locale.JAPAN)
-                    .withZone(WidgetSnapshot.tokyo).format(Instant.ofEpochMilli(forecastFetchedAt))
-                text = "${acquired} 取得 ・ 更新"
-                tag = "home-freshness"
-                contentDescription = "${acquired}取得の予報、タップして更新"
-                isClickable = true
-                isFocusable = true
-                minHeight = dp(36)
-                gravity = Gravity.CENTER_VERTICAL
-                background = ghostBg(12)
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                setOnClickListener { loadWeather(force = true) }
-                textSize = 12f
-                setTextColor(sub)
-                alpha = 0.85f
-            })
-        }
-        if (nightNoTomorrow) {
-            // Night, but tomorrow's data never arrived: Home stayed
-            // on today (Rules.resolveHomeDay) and says so — the user
-            // asked for tomorrow at night, so the absence is stated,
-            // not silently passed over (v0.1.36).
-            addLine(TextView(this).apply {
-                text = "明日のデータが届いていないため、今日を表示しています"
-                textSize = 13f; setTextColor(sub)
-            })
-        }
+        addLine(freshness())
         advice.coverageNote?.let { addLine(smallLine(IconKind.CHART, "予報の範囲", it, sub)) }
         if (lineCount > 0) {
             lines.setPadding(0, dp(6), 0, 0)
             tighten.add { lines.setPadding(0, dp(2), 0, 0) }
         }
         col.addView(lines)
-        intro.add(lines)
+        // A late AI comment must not push the packing list out of reach.
+        val hitokoto = hitokotoRow()
+        col.addView(hitokoto.root)
+        loadAiComment(facts, hitokoto)
 
         val homeScroll = HomeScrollView(
             this, col, person,
@@ -2326,7 +2156,8 @@ class MainActivity : Activity() {
                 listOf(tighten, shrinkHeadlines, dropIcons)
             } else {
                 emptyList()
-            }
+            },
+            supplement = hitokoto.root
         )
         page.addView(homeScroll.apply {
             addView(col)
@@ -2335,10 +2166,6 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         content.removeAllViews()
         content.addView(page)
-        if (introAnimate) {
-            introAnimate = false
-            stageIn(intro)
-        }
         if (resumed) {
             applySkyMotion()
         }
@@ -2351,12 +2178,14 @@ class MainActivity : Activity() {
      * 戻り方は見た目テストと同じ作法（下部のボタンで前の画面へ）。
      * 空はホームのものをそのまま引き継ぐ。
      */
-    private fun showPersonIntro(spec: PersonSpec) {
+    private fun showPersonIntro(weather: PersonSpec, date: LocalDate) {
+        val spec = DressUp.load(this).wear(weather)
         subScreen = SubScreen.PERSON_INTRO
         updateBackCallback()
         val col = column()
         col.addView(TextView(this).apply {
-            text = "今日の人"
+            text = if (date == todayTokyo().plusDays(1)) "明日の人" else "今日の人"
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             textSize = 30f
             setTextColor(ink)
             useMincho()
@@ -2372,7 +2201,7 @@ class MainActivity : Activity() {
         }
         row.background = portraitDisc()
         val pv = PersonView(this, spec)
-        pv.contentDescription = "今日の人の全身像"
+        pv.contentDescription = "外出時の服装と持ち物"
         row.addView(
             pv,
             LinearLayout.LayoutParams(
@@ -2381,24 +2210,16 @@ class MainActivity : Activity() {
             )
         )
         col.addView(row)
-        // The points, one short line each — what the figure is and
-        // how it behaves, in the implementation's own terms.
-        val points = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        listOf(
-            "毎朝、天気に合わせて着替えて待っている",
-            "着ている服が、その日の「どうしたらいいか」の答え",
-            "表情や仕草は、空と気圧で変わる。気圧が低い日は、頭が重そうにしている",
-            "着せ替えで変えられるのは、色と柄だけ。形は天気のまま"
-        ).forEach { line ->
-            points.addView(TextView(this).apply {
-                text = line
-                textSize = 15f
-                setTextColor(ink)
-                lineHeight = dp(22)
-                setPadding(0, dp(4), 0, dp(4))
-            })
-        }
-        col.addView(sectionCard(points))
+        col.addView(TextView(this).apply {
+            text = "天気に合わせて、服装や表情が変わります"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(sub)
+            setPadding(0, dp(16), 0, dp(12))
+        })
+        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "色と柄", tag = "dress-up") {
+            openDressUp(weather) { pv.spec = DressUp.load(this).wear(weather) }
+        })
         val back = primaryButton("ホームにもどる") { showScreen(0) }
         val backLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2408,35 +2229,6 @@ class MainActivity : Activity() {
         col.addView(back)
         content.removeAllViews()
         content.addView(scrollOf(col).apply { tag = "person-intro-scroll" })
-    }
-
-    /**
-     * 段階表示 (minimal-information 原則6; ART_DIRECTION §6 が予告した
-     * 「主役 → 主要アクション → 補助」の順): Home's elements fade and
-     * rise in, in the order they matter — conclusion first, then
-     * 今日の人 (v0.1.14), the answer chips, then the evening / tomorrow
-     * lines. Fast and short
-     * (<= ~0.9s total) so it guides the eye instead of making the user
-     * wait. If the system animator is disabled (reduced motion), views
-     * are simply shown at once; the final state alone carries all the
-     * information either way. A delayed safeguard forces the final
-     * state even if an animation is interrupted.
-     */
-    private fun stageIn(views: List<View>) {
-        if (!motionAllowed()) return
-        views.forEachIndexed { i, v ->
-            v.alpha = 0f
-            v.translationY = dp(8).toFloat()
-            v.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(50L + i * 70L)
-                .setDuration(220L)
-                .start()
-        }
-        views.lastOrNull()?.postDelayed({
-            views.forEach { it.alpha = 1f; it.translationY = 0f }
-        }, 50L + views.size * 70L + 320L)
     }
 
     private fun measured(v: Double, unit: String) = if (v.isFinite()) fmt(v) + unit else "未取得"
@@ -2476,7 +2268,7 @@ class MainActivity : Activity() {
         block.addView(TextView(this).apply {
             text = value; textSize = 16f; setTextColor(ink)
             setPadding(0, dp(2), 0, 0)
-            lineHeight = dp(26)
+            setLineSpacing(dp(2).toFloat(), 1.1f)
         })
         parent.addView(block)
         return block
@@ -2511,7 +2303,8 @@ class MainActivity : Activity() {
                 "$label $value"
             }
             val row = if (stacked) {
-                detailRowStacked(table, time, readings.chunked(2).joinToString("\n") { it.joinToString("　") })
+                val perLine = if (fontScale() >= 1.5f || resources.configuration.screenWidthDp < 350) 1 else 2
+                detailRowStacked(table, time, readings.chunked(perLine).joinToString("\n") { it.joinToString("　") })
             } else {
                 hourlyRow(listOf(time) + values, false).also { table.addView(it) }
             }
@@ -2525,6 +2318,7 @@ class MainActivity : Activity() {
             parent.addView(table)
         } else {
             parent.addView(android.widget.HorizontalScrollView(this).apply {
+                tag = "hourly-table"
                 isFillViewport = true
                 addView(table)
             })
@@ -2652,17 +2446,27 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, 0)
         }
+        val now = nowTokyo()
+        val today = now.toLocalDate().toString()
         entries.forEachIndexed { i, (day, e) ->
-            row.addView(hourCell(day, e, now = showNow && i == 0))
+            val current = showNow && day.date == today && e.hour == now.hour
+            val tomorrow = showNow && day.date != today
+            val firstTomorrow = tomorrow && entries.getOrNull(i - 1)?.first?.date != day.date
+            row.addView(hourCell(day, e, current, tomorrow, firstTomorrow))
         }
         return android.widget.HorizontalScrollView(this).apply {
+            tag = "hourly-strip"
             isHorizontalScrollBarEnabled = false
             addView(row)
         }
     }
 
-    private fun hourCell(day: DayForecast, e: HourEntry, now: Boolean): LinearLayout {
-        val timeLabel = if (now) "現在" else "${e.hour}時"
+    private fun hourCell(day: DayForecast, e: HourEntry, now: Boolean, tomorrow: Boolean, firstTomorrow: Boolean): LinearLayout {
+        val timeLabel = when {
+            now -> "現在"
+            firstTomorrow -> "明日${e.hour}時"
+            else -> "${e.hour}時"
+        }
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -2672,8 +2476,12 @@ class MainActivity : Activity() {
             text = timeLabel; textSize = 13f; setTextColor(sub)
             gravity = Gravity.CENTER
         })
-        val iv = IconView(this, weatherIconForCode(e.weatherCode, isDaytime(day, e.hour)), ink)
-        iv.contentDescription = weatherWordForCode(e.weatherCode)
+        val iv = if (e.weatherCode >= 0) IconView(this, weatherIconForCode(e.weatherCode, isDaytime(day, e.hour)), ink)
+        else TextView(this).apply {
+            text = "—"
+            gravity = Gravity.CENTER
+            setTextColor(sub)
+        }
         cell.addView(iv, LinearLayout.LayoutParams(dp(30), dp(30)).apply {
             topMargin = dp(6); bottomMargin = dp(6)
         })
@@ -2689,11 +2497,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, 0)
         })
-        cell.layoutParams = LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)
+        val width = if (firstTomorrow || e.precipProb == null) 78 else 58
+        cell.layoutParams = LinearLayout.LayoutParams(dp((width * fontScale().coerceAtLeast(1f)).roundToInt()),
+            ViewGroup.LayoutParams.WRAP_CONTENT)
         cell.isFocusable = true
         cell.contentDescription = buildString {
+            if (tomorrow && !firstTomorrow) append("明日")
             append(timeLabel)
-            append("、").append(weatherWordForCode(e.weatherCode))
+            append("、").append(if (e.weatherCode >= 0) weatherWordForCode(e.weatherCode) else "天気は未取得")
             if (e.temp.isFinite()) append("、気温").append(fmt(e.temp)).append("度")
             append("、降水").append(precipDescription(e))
         }
@@ -2706,7 +2517,7 @@ class MainActivity : Activity() {
     /**
      * A strip cell's precipitation: probability first (the primary
      * source's shape). The backup source carries amounts only, so a
-     * wet hour falls back to its amount and a dry one to "—" —
+     * wet hour falls back to its amount and a dry one to 0 mm —
      * never an invented percentage.
      */
     private fun precipCellText(e: HourEntry): String {
@@ -2714,8 +2525,8 @@ class MainActivity : Activity() {
         val p = e.precip
         return when {
             !p.isFinite() -> "—"
-            p <= 0.0 -> "—"
-            p < 0.1 -> "0.1未満"
+            p <= 0.0 -> "0mm"
+            p < 0.1 -> "<0.1mm"
             else -> "${fmt(p)}mm"
         }
     }
@@ -2733,7 +2544,7 @@ class MainActivity : Activity() {
 
     /** A day's representative weather code: the hour nearest midday, its most typical face. */
     private fun dayWeatherCode(day: DayForecast): Int? =
-        day.hours.minByOrNull { kotlin.math.abs(it.hour - 12) }?.weatherCode
+        day.hours.filter { it.weatherCode >= 0 }.minByOrNull { kotlin.math.abs(it.hour - 12) }?.weatherCode
 
     /** One row of the daily list: day word + date, weather icon, precipitation, high / low. */
     private fun dailyRow(day: DayForecast): LinearLayout {
@@ -2750,7 +2561,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, dp(10))
         }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val stacked = resources.configuration.screenWidthDp / fontScale() < 270
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumWidth = dp(44)
+        }
         left.addView(TextView(this).apply {
             text = word; textSize = 15f; setTextColor(ink)
             setTypeface(null, Typeface.BOLD)
@@ -2758,7 +2573,9 @@ class MainActivity : Activity() {
         left.addView(TextView(this).apply {
             text = datePart; textSize = 12f; setTextColor(sub)
         })
-        row.addView(left, LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(left, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(12)
+        })
         val code = dayWeatherCode(day)
         if (code != null) {
             val iv = IconView(this, weatherIconForCode(code, daytime = true), ink)
@@ -2768,11 +2585,17 @@ class MainActivity : Activity() {
             row.addView(View(this), LinearLayout.LayoutParams(dp(26), dp(26)))
         }
         val prob = day.hours.mapNotNull { it.precipProb }.maxOrNull()
-        row.addView(TextView(this).apply {
+        val values = if (stacked) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            row.addView(this, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        } else row
+        values.addView(TextView(this).apply {
             text = prob?.let { "$it%" } ?: "—"
             textSize = 14f; setTextColor(sub)
             gravity = Gravity.END
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }, if (stacked) LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val temps = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2789,13 +2612,13 @@ class MainActivity : Activity() {
             text = if (day.tempMin.isFinite()) "${Math.round(day.tempMin)}°" else "—"
             textSize = 15f; setTextColor(sub)
         })
-        row.addView(temps, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = dp(12)
+        values.addView(temps, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            if (!stacked) leftMargin = dp(12)
         })
         row.isFocusable = true
         row.contentDescription = buildString {
             append(label)
-            if (code != null) append("、").append(weatherWordForCode(code))
+            append("、").append(code?.let(::weatherWordForCode) ?: "天気は未取得")
             append("、降水確率").append(prob?.let { "$it%" } ?: "未取得")
             append("、最高").append(if (day.tempMax.isFinite()) "${fmt(day.tempMax)}度" else "未取得")
             append("、最低").append(if (day.tempMin.isFinite()) "${fmt(day.tempMin)}度" else "未取得")
@@ -2809,7 +2632,7 @@ class MainActivity : Activity() {
     /**
      * Show the detail screen (v0.1.47): the ordinary weather face
      * first (hourly strip, daily list, precipitation chart, pressure),
-     * then this app's own reading of the day in the くわしく fold.
+     * then the optional table, UV data and commentary.
      */
     private fun showDetail(f: Forecast) {
         detailGen++
@@ -2819,6 +2642,7 @@ class MainActivity : Activity() {
         val crossesMidnight = outing.end < outing.start
         val col = column().apply { setPadding(dp(18), dp(6), dp(18), dp(24)) }
         col.addView(forecastHeader(days))
+        col.addView(freshness())
         val nowHour = when (todayTokyo()) {
             days.selected -> nowHourTokyo()
             days.selected.plusDays(1) -> if (crossesMidnight) nowHourTokyo() + 24 else -1
@@ -2860,7 +2684,7 @@ class MainActivity : Activity() {
         }
 
         // ---- 要点 (hero): the outing's feel + the day's extremes.
-        // Since v0.1.47 it lives in the くわしく fold under the
+        // The hourly table and UV details sit under the
         // ordinary blocks; the chart that shared this card moved to
         // the 降水 card below. ----
         val heroCard = paperSection(8)
@@ -2909,7 +2733,7 @@ class MainActivity : Activity() {
                 text = if (crossesMidnight) "外出時間 ${outing.label} の予報" else "最高・最低は、取得できた時間の範囲での値です"
                 textSize = 13f; setTextColor(sub)
                 setPadding(0, dp(8), 0, 0)
-                lineHeight = dp(21)
+                if (fontScale() <= 1f) lineHeight = dp(21)
             })
         }
         val detailHourRange = if (crossesMidnight) outing.offsets else 0..23
@@ -2983,34 +2807,14 @@ class MainActivity : Activity() {
             text = pressureSummary
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(8), 0, 0)
-            lineHeight = dp(21)
+            if (fontScale() <= 1f) lineHeight = dp(21)
         })
         col.addView(presCard)
 
-        // ---- 端末AIの解説 (v0.1.52): the day's facts retold as a
-        // few sentences of reasoning and advice, under the blocks
-        // that show the facts themselves. The card joins only when
-        // the on-device AI can actually write it: a cached text
-        // shows at once, a live generation shows 生成中 while it
-        // runs, and a device already settled as unusable (or with
-        // no model yet) never shows the card at all — the pre-AI
-        // detail screen is the fallback, unchanged. Home's short
-        // line is untouched; this is the detailed surface
-        // (docs/FEATURE_v0.1.52.md). ----
-        val explainFacts = detailFacts(days.selected, today, advice, pres)
-        val knownAi = aiBackend.knownStatus()
-        if (aiBackend.cachedExplanation(explainFacts) != null ||
-            (knownAi != OnDeviceStatus.UNAVAILABLE && knownAi != OnDeviceStatus.NEEDS_DOWNLOAD)
-        ) {
-            val explainCard = aiExplainCard()
-            col.addView(explainCard.root)
-            loadAiExplanation(explainFacts, explainCard)
-        }
-
-        // ---- くわしく (v0.1.47): this app's own reading of the day —
+        // ---- Hourly table: this app's own reading of the day —
         // the outing's feel, then the full numeric table — folded
         // under the ordinary forecast blocks ----
-        col.addView(disclosure("くわしく", detailExpanded, { detailExpanded = it }) {
+        col.addView(disclosure("体感・UVと時間別の数値", detailExpanded, { detailExpanded = it }) {
             val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             wrap.addView(heroCard)
             val card = paperSection(8)
@@ -3032,8 +2836,26 @@ class MainActivity : Activity() {
             wrap
         })
 
-        // Attribution stays visible under the data it describes (CC BY
-        // 4.0), as the single home for it since v0.1.7.
+        // ---- 端末AIの解説 (v0.1.52): the day's facts retold as a
+        // few sentences of reasoning and advice, under the blocks
+        // that show the facts themselves. The card joins only when
+        // the on-device AI can actually write it: a cached text
+        // shows at once, a live generation shows 生成中 while it
+        // runs, and a device already settled as unusable (or with
+        // no model yet) never shows the card at all — the pre-AI
+        // detail screen is the fallback, unchanged. Home's short
+        // line is untouched; this is the detailed surface
+        // (docs/FEATURE_v0.1.52.md). ----
+        val explainFacts = detailFacts(days.selected, today, advice, pres)
+        val knownAi = aiBackend.knownStatus()
+        if (aiBackend.cachedExplanation(explainFacts) != null ||
+            (knownAi != OnDeviceStatus.UNAVAILABLE && knownAi != OnDeviceStatus.NEEDS_DOWNLOAD)
+        ) {
+            val explainCard = aiExplainCard()
+            col.addView(explainCard.root)
+            loadAiExplanation(explainFacts, explainCard)
+        }
+
         col.addView(TextView(this).apply {
             text = if (backupMode) {
                 "データ： MET Norway（CC BY 4.0）"
@@ -3439,6 +3261,15 @@ class MainActivity : Activity() {
         return card
     }
 
+    private fun openDressUp(
+        weather: PersonSpec = homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
+        onClose: () -> Unit = {}
+    ) {
+        val dialog = showDressUp(this, weather,
+            skyView.skyState?.discColor ?: Himekuri.color(SkyGroup.CLOUDY), isDark)
+        trackSettingsDialog(dialog, onClose)
+    }
+
     private fun showSettings() {
         val previous = content.findViewWithTag<ScrollView>("settings-scroll")
         val oldY = previous?.scrollY ?: 0
@@ -3466,7 +3297,7 @@ class MainActivity : Activity() {
         })
 
         val sensValues = listOf(0, 1, 2)
-        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感にすると小さな低下も表示") {
+        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感なら小さな低下も表示") {
             addView(segmentedControl(
                 listOf("弱い", "ふつう", "敏感"),
                 sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
@@ -3490,23 +3321,27 @@ class MainActivity : Activity() {
             })
         })
 
-        // 端末AI (v0.1.51): status stays visible; model preparation,
-        // verification, and diagnostic details fold under 設定・診断.
+        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "色と柄", tag = "dress-up") {
+            openDressUp()
+        })
+
+        // Show diagnostic actions only after the model status is known.
         val aiStatusText = TextView(this).apply {
             text = "状態を確認しています…"
             textSize = 14f; setTextColor(ink)
-            lineHeight = dp(22)
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
         val aiNoteText = TextView(this).apply {
             textSize = 13f; setTextColor(sub)
-            lineHeight = dp(20)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(0, dp(8), 0, 0)
         }
         val aiErrorText = TextView(this).apply {
             textSize = 12f; setTextColor(sub)
-            lineHeight = dp(18)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(0, dp(4), 0, 0)
         }
+        lateinit var diagFold: LinearLayout
         lateinit var prepareAiButton: Button
         lateinit var tryAiButton: Button
         fun refreshAiError() {
@@ -3519,16 +3354,23 @@ class MainActivity : Activity() {
             aiScope.launch {
                 val check = aiBackend.status()
                 if (gen != settingsGen || currentTab != 2) return@launch
-                aiStatusText.text = "状態: ${check.reason}"
+                aiStatusText.text = check.reason
+                diagFold.visibility = if (check.status == OnDeviceStatus.UNAVAILABLE &&
+                    aiBackend.lastErrorDetail == null) View.GONE else View.VISIBLE
+                tryAiButton.isEnabled = true
+                tryAiButton.visibility = if (check.status == OnDeviceStatus.AVAILABLE ||
+                    check.status == OnDeviceStatus.CHECK_FAILED) View.VISIBLE else View.GONE
                 prepareAiButton.isEnabled =
                     check.status == OnDeviceStatus.NEEDS_DOWNLOAD ||
                         check.status == OnDeviceStatus.CHECK_FAILED
+                prepareAiButton.visibility = if (prepareAiButton.isEnabled) View.VISIBLE else View.GONE
                 refreshAiError()
             }
         }
         prepareAiButton = primaryButton("モデルを準備") {
             val gen = ++settingsGen
             prepareAiButton.isEnabled = false
+            tryAiButton.isEnabled = false
             aiNoteText.text = "ダウンロードを始めます…"
             aiScope.launch {
                 val ok = aiBackend.prepareModel { event ->
@@ -3556,6 +3398,7 @@ class MainActivity : Activity() {
         tryAiButton = primaryButton("生成を試す") {
             val gen = ++settingsGen
             tryAiButton.isEnabled = false
+            prepareAiButton.isEnabled = false
             aiNoteText.text = "生成しています…"
             aiScope.launch {
                 val outcome = try {
@@ -3565,10 +3408,11 @@ class MainActivity : Activity() {
                 }
                 if (gen != settingsGen || currentTab != 2) return@launch
                 aiNoteText.text = outcome
-                tryAiButton.isEnabled = true
-                refreshAiError()
+                refreshAiStatus()
             }
         }
+        prepareAiButton.visibility = View.GONE
+        tryAiButton.visibility = View.GONE
         val aiDiagBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
@@ -3590,34 +3434,26 @@ class MainActivity : Activity() {
         col.addView(settingsSectionCard(
             "端末AI",
             IconKind.CHART,
-            "ホームにひとこと、数値に詳しい解説を表示"
+            "予報にひとことや解説を添えます"
         ) {
             addView(aiStatusText)
-            val diagFold = disclosure("設定・診断") {
+            diagFold = disclosure("設定・診断") {
                 (aiDiagBody.parent as? ViewGroup)?.removeView(aiDiagBody)
                 aiDiagBody
-            }.apply { setPadding(0, dp(6), 0, 0) }
+            }.apply {
+                visibility = View.GONE
+                setPadding(0, dp(6), 0, 0)
+            }
             addView(diagFold)
         })
         refreshAiError()
         refreshAiStatus()
 
-        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "着せ替え") {
-            showDressUp(
-                this, homePerson() ?: PersonFigure.spec(3, Rules.UmbrellaLevel.NONE, 0.0),
-                skyView.skyState?.discColor ?: Himekuri.color(SkyGroup.CLOUDY), isDark
-            ).also(::trackSettingsDialog)
-        })
-
-        // Footer carries the version only (v0.1.7): the two attribution
-        // lines duplicated the Detail screen, which keeps the active
-        // source's attribution directly under the data it describes —
-        // one home for attribution instead of two.
         col.addView(TextView(this).apply {
-            text = "天気のこたえ v${packageManager.getPackageInfo(packageName, 0).versionName}（プロトタイプ）"
+            text = "天気のこたえ v${packageManager.getPackageInfo(packageName, 0).versionName}"
             textSize = 13f; setTextColor(sub)
             setPadding(0, dp(24), 0, 0)
-            lineHeight = dp(21)
+            if (fontScale() <= 1f) lineHeight = dp(21)
             // 見た目テストの隠し入口: 版表示の長押し。
             tag = "version"
             minHeight = dp(72)
@@ -3885,6 +3721,7 @@ class MainActivity : Activity() {
                     setTypeface(null, Typeface.NORMAL)
                 }
                 setOnClickListener {
+                    if (group != null && i == selected) return@setOnClickListener
                     if (group != null) settingChanged("$group/$label", "$group を $label に変更しました")
                     onSelect(i)
                 }
@@ -3905,38 +3742,55 @@ class MainActivity : Activity() {
         (tabBar.parent as View).visibility = if (selected == null) View.GONE else View.VISIBLE
         val col = column()
         col.addView(TextView(this).apply {
-            text = "どこから出かけますか"
+            text = "近くの地点を選ぶ"
             textSize = 26f
             setTextColor(ink)
             useMincho()
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
-        col.addView(TextView(this).apply {
-            text = "いちばん近い街を選んでください"
-            textSize = 15f
-            setTextColor(sub)
-            setPadding(0, dp(8), 0, 0)
-        })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val clear = TextView(this).apply {
+            tag = "area-clear"
+            text = "×"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            background = ghostBg(8)
+            contentDescription = "検索をクリア"
+            isFocusable = true
+            visibility = View.GONE
+        }
         val search = android.widget.EditText(this).apply {
             tag = "area-search"
-            hint = "街や県の名前"
+            hint = "市名・都道府県で検索"
             textSize = 16f
             setTextColor(ink)
             setHintTextColor(sub)
             setSingleLine()
             minHeight = dp(48)
-            background = rule(bottom = true)
+            background = null
             setPadding(0, dp(8), 0, dp(8))
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) = fillAreas(list, s?.toString().orEmpty(), selected)
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                    fillAreas(list, s?.toString().orEmpty(), selected)
+                }
             })
         }
-        col.addView(search, LinearLayout.LayoutParams(
+        clear.setOnClickListener {
+            search.text.clear()
+            search.requestFocus()
+        }
+        col.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = rule(bottom = true)
+            addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) })
         col.addView(list)
@@ -3951,14 +3805,15 @@ class MainActivity : Activity() {
         list.removeAllViews()
         val groups = Cities.grouped(query)
         if (groups.isEmpty()) list.addView(TextView(this).apply {
-            text = "見つかりません。県の名前でも探せます"
+            text = "該当する地点がありません。近くの市や都道府県でお試しください"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             textSize = 15f
             setTextColor(sub)
             setPadding(0, dp(20), 0, 0)
         })
         val columns = if (fontScale() >= 1.3f) 2 else 3
         for ((region, cities) in groups) {
-            list.addView(TextView(this).apply {
+            if (query.isBlank() || groups.size > 1) list.addView(TextView(this).apply {
                 text = region
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
@@ -3996,6 +3851,10 @@ class MainActivity : Activity() {
         setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
         setOnClickListener {
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+            if (selected) {
+                showScreen(currentTab)
+                return@setOnClickListener
+            }
             prefs.edit().putString("city", area.name).apply()
             TenkiWidgetProvider.requestUpdate(this@MainActivity)
             if (WidgetRefreshWorker.installed(this@MainActivity)) {
@@ -4017,9 +3876,11 @@ class MainActivity : Activity() {
             settingChanged("outing-hours", "外出する時間を${selected.label}に変更しました")
             prefs.edit().putInt("outingStart", selected.start).putInt("outingEnd", selected.end).apply()
             TenkiWidgetProvider.requestUpdate(this)
-            if (returnTo == 0) showCachedForecast(city())
+            val available = showCachedForecast(city())
             showScreen(returnTo)
-        }.also(::trackSettingsDialog)
+            if (!available) loadWeather()
+            checkForecastTime()
+        }.also { trackSettingsDialog(it) }
     }
 
     private fun chipGhostBg(): StateListDrawable = StateListDrawable().apply {
@@ -4033,27 +3894,11 @@ class MainActivity : Activity() {
         addState(intArrayOf(), face(Color.TRANSPARENT))
     }
 
-    private fun sectionCard(inner: View): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
-            background = rule(withAlpha(ink, 150))
-        }
-        card.addView(inner)
-        // The 8dp gap above the card used to come from the description's
-        // bottom padding; it lives on the card now so a section without
-        // a description (地点, v0.1.7) keeps the same rhythm.
-        val lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        lp.topMargin = dp(8)
-        card.layoutParams = lp
-        return card
-    }
-
     private fun sectionDesc(text: String): TextView = TextView(this).apply {
-        this.text = text
         textSize = 13f; setTextColor(sub)
+        this.text = if (paint.measureText(text) > resources.displayMetrics.widthPixels - dp(48)) {
+            text.replace("、", "\n")
+        } else text
         setPadding(0, dp(4), 0, 0)
         setLineSpacing(0f, 1.15f)
     }

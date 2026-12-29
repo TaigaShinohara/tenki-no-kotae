@@ -160,7 +160,7 @@ class MainActivityScreenshotTest {
     @Test
     fun detail_numbersTab() {
         val activity = launch()
-        clickTab(activity, "数値で見る")
+        clickTab(activity, "予報")
         val decor = activity.window.decorView
         // v0.1.47: the ordinary weather face leads — the hourly
         // strip from now, then the daily list (the sunny fixture
@@ -179,9 +179,9 @@ class MainActivityScreenshotTest {
         )
         assertTrue(requireNotNull(ScreenshotSupport.findByText(decor, "気圧")).isAccessibilityHeading)
         capture(activity, "detail.png")
-        // This app's own figures live in the くわしく fold now.
-        val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
-        assertNotNull("detail should carry the くわしく fold", fold)
+        // This app's own figures live in the 体感・UVと時間別の数値 fold now.
+        val fold = ScreenshotSupport.findByContentDescription(decor, "体感・UVと時間別の数値")
+        assertNotNull("detail should carry the 体感・UVと時間別の数値 fold", fold)
         fold!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(
@@ -193,7 +193,7 @@ class MainActivityScreenshotTest {
     @Test
     fun detail_dailyList() {
         val activity = launch()
-        clickTab(activity, "数値で見る")
+        clickTab(activity, "予報")
         val decor = activity.window.decorView
         val title = ScreenshotSupport.findByText(decor, "2日間の予報")
         assertNotNull("daily list title", title)

@@ -87,7 +87,7 @@ class MainActivityDetailForecastTest {
         ScreenshotSupport.awaitSettled(activity)
         ScreenshotSupport.repinClock()
         val decor = activity.window.decorView
-        tap(decor, "数値で見る")
+        tap(decor, "予報")
         return decor
     }
 
@@ -108,7 +108,7 @@ class MainActivityDetailForecastTest {
         assertNotNull(ScreenshotSupport.findByText(decor, "11時"))
         assertNotNull(
             "the strip continues into tomorrow's hours",
-            ScreenshotSupport.findByText(decor, "0時")
+            ScreenshotSupport.findByText(decor, "明日0時")
         )
         // Switching to tomorrow syncs the hourly strip title to tomorrow.
         tap(decor, "明日の天気を見る")

@@ -69,7 +69,9 @@ class AreaPickerTest {
         val activity = launch()
         val decor = activity.window.decorView
         assertNotNull(picker(decor))
-        assertNotNull(ScreenshotSupport.findByText(decor, "どこから出かけますか"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "近くの地点を選ぶ"))
+        val back = MainActivity::class.java.getDeclaredField("backCallbackRegistered").apply { isAccessible = true }
+        assertFalse("initial back must go to the system", back.getBoolean(activity))
         assertFalse("tabs wait for an area", ScreenshotSupport.findByContentDescription(decor, "設定")!!.isShown)
         val min = (48 * app.resources.displayMetrics.density).toInt()
         ScreenshotSupport.drawToBitmap(decor)
@@ -96,9 +98,14 @@ class AreaPickerTest {
         val decor = activity.window.decorView
         val search = decor.findViewWithTag<EditText>("area-search")
         search.setText("ない街")
-        assertNotNull(ScreenshotSupport.findByText(decor, "見つかりません。県の名前でも探せます"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "該当する地点がありません。近くの市や都道府県でお試しください"))
         search.setText("宮城")
         assertNull(decor.findViewWithTag<View>("地点/札幌"))
+        val clear = decor.findViewWithTag<View>("area-clear")
+        assertTrue(clear.isShown && clear.performClick())
+        assertFalse(clear.isShown)
+        assertNotNull(decor.findViewWithTag<View>("地点/札幌"))
+        search.setText("せんだい")
         decor.findViewWithTag<View>("地点/仙台").performClick()
         idle()
         assertEquals("仙台", prefs.getString("city", null))

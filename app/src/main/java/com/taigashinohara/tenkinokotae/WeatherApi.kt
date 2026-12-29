@@ -118,22 +118,42 @@ object Cities {
 
     fun byName(name: String): City? = list.firstOrNull { it.name == name }
 
-    /**
-     * 「京都」 must find 京都府 and not 東京都. A short query matches the
-     * start of the prefecture name (with or without 都府県), not a
-     * coincidental substring in the middle.
-     */
-    private fun prefectureMatches(prefecture: String, query: String): Boolean {
-        if (prefecture.startsWith(query)) return true
-        val bare = prefecture.removeSuffix("県").removeSuffix("府").removeSuffix("都")
-        return bare != prefecture && (bare == query || bare.startsWith(query))
+    // Link readings by name, independent of the historical order of the first eight cities.
+    private val readings = mapOf(
+        "札幌" to "さっぽろ ほっかいどう", "青森" to "あおもり", "盛岡" to "もりおか いわて",
+        "仙台" to "せんだい みやぎ", "秋田" to "あきた", "山形" to "やまがた", "福島" to "ふくしま",
+        "水戸" to "みと いばらき", "宇都宮" to "うつのみや とちぎ", "前橋" to "まえばし ぐんま",
+        "さいたま" to "さいたま", "千葉" to "ちば", "東京" to "とうきょう", "横浜" to "よこはま かながわ",
+        "新潟" to "にいがた", "富山" to "とやま", "金沢" to "かなざわ いしかわ", "福井" to "ふくい",
+        "甲府" to "こうふ やまなし", "長野" to "ながの", "岐阜" to "ぎふ", "静岡" to "しずおか",
+        "名古屋" to "なごや あいち", "津" to "つ みえ", "大津" to "おおつ しが",
+        "京都" to "きょうと", "大阪" to "おおさか", "神戸" to "こうべ ひょうご", "奈良" to "なら",
+        "和歌山" to "わかやま", "鳥取" to "とっとり", "松江" to "まつえ しまね",
+        "岡山" to "おかやま", "広島" to "ひろしま", "山口" to "やまぐち", "徳島" to "とくしま",
+        "高松" to "たかまつ かがわ", "松山" to "まつやま えひめ", "高知" to "こうち", "福岡" to "ふくおか",
+        "佐賀" to "さが", "長崎" to "ながさき", "熊本" to "くまもと", "大分" to "おおいた",
+        "宮崎" to "みやざき", "鹿児島" to "かごしま", "那覇" to "なは おきなわ"
+    )
+
+    private val aliases = list.associateWith { city ->
+        val names = readings.getValue(city.name).split(' ')
+        val suffix = when (city.prefecture.last()) {
+            '県' -> "けん"
+            '府' -> "ふ"
+            '都' -> "と"
+            else -> ""
+        }
+        listOf(city.name + "市", city.prefecture, names.first() + "し", names.last() + suffix)
     }
 
-    /** Region headers, each with the capitals that match [query] (city, prefecture, or region). */
+    /** Prefixes avoid matching 東京都 when the user types 京都. */
     fun grouped(query: String = ""): List<Pair<String, List<City>>> {
-        val q = query.trim()
+        val normalized = java.text.Normalizer.normalize(query.trim(), java.text.Normalizer.Form.NFKC)
+        val q = buildString {
+            normalized.forEach { append(if (it in 'ァ'..'ヶ') it - 0x60 else it) }
+        }
         val hits = if (q.isEmpty()) list else list.filter { city ->
-            city.name.contains(q) || city.region.contains(q) || prefectureMatches(city.prefecture, q)
+            city.name.contains(q) || city.region.contains(q) || aliases.getValue(city).any { it.startsWith(q) }
         }
         return regions.mapNotNull { region ->
             val cities = hits.filter { it.region == region }.sortedBy {
@@ -451,7 +471,7 @@ object WeatherApi {
         val hApp = hourly.optJSONArray("apparent_temperature")
         val hProb = hourly.optJSONArray("precipitation_probability")
         val hPrec = hourly.optJSONArray("precipitation")
-        val hCode = hourly.getJSONArray("weather_code")
+        val hCode = hourly.optJSONArray("weather_code")
         val hPres = hourly.getJSONArray("pressure_msl")
         val hWind = hourly.getJSONArray("wind_speed_10m")
         val hHum = hourly.getJSONArray("relative_humidity_2m")
@@ -474,7 +494,7 @@ object WeatherApi {
                 apparent = hApp?.optDouble(i, Double.NaN) ?: Double.NaN,
                 precipProb = hProb?.optDouble(i, Double.NaN)?.takeIf { it in 0.0..100.0 && it % 1.0 == 0.0 }?.toInt(),
                 precip = hPrec?.optDouble(i, Double.NaN)?.takeIf { it >= 0 && it.isFinite() } ?: Double.NaN,
-                weatherCode = hCode.optInt(i, 0),
+                weatherCode = hCode?.optInt(i, -1) ?: -1,
                 pressure = hPres.optDouble(i, Double.NaN),
                 wind = hWind.optDouble(i, Double.NaN) * windScale,
                 humidity = hHum.optInt(i, -1),

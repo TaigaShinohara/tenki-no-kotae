@@ -37,4 +37,18 @@ class CitiesTest {
         assertEquals(listOf("青森", "盛岡", "仙台", "秋田", "山形", "福島"), tohoku)
         assertTrue(Cities.grouped("存在しない").isEmpty())
     }
+
+    @Test fun townAndPrefectureReadingsIncludeKanaAndMunicipalSuffixes() {
+        for (city in Cities.list) {
+            assertTrue(Cities.grouped(city.prefecture).flatMap { it.second }.contains(city))
+            assertTrue(Cities.grouped(city.name + "市").flatMap { it.second }.contains(city))
+        }
+        fun result(query: String) = Cities.grouped(query).single().second.single().name
+        assertEquals("仙台", result(" みやぎけん "))
+        assertEquals("札幌", result("ｻｯﾎﾟﾛ"))
+        assertEquals("京都", result("きょうと"))
+        assertEquals("横浜", result("ヨコハマシ"))
+        assertEquals("さいたま", result("さいたま市"))
+        assertEquals("名古屋", result("あいち"))
+    }
 }

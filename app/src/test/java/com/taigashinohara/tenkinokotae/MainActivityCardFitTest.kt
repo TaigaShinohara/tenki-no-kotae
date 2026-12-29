@@ -191,7 +191,7 @@ class MainActivityCardFitTest {
         assertLongestDayShown(decor)
         assertRowsFit(decor)
         assertStackFits(activity)
-        for (name in listOf("ホーム", "数値で見る", "設定")) {
+        for (name in listOf("ホーム", "予報", "設定")) {
             val label = ScreenshotSupport.findByText(decor, name)!!
             assertTextFits(label, name)
             assertTrue(label.height >= label.layout.height)

@@ -495,7 +495,7 @@ object Icons {
                 line(10.2f, 15.4f, 13.8f, 15.4f)
             }
             IconKind.CHART -> {
-                // Axes + the day's line: the 数値で見る screen's own
+                // Axes + the day's line: the 予報 screen's own
                 // shape (its hero is a line chart).
                 line(4.5f, 4f, 4.5f, 19.5f)
                 line(4.5f, 19.5f, 20f, 19.5f)

@@ -131,6 +131,16 @@ class MainActivityAiCommentTest {
     }
 
     @Test
+    fun unsupportedDeviceDoesNotOfferAnEmptyDiagnosticPanel() {
+        MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.UNAVAILABLE) }
+        val activity = launch()
+        val decor = activity.window.decorView
+        ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
+        assertNotNull(awaitText(activity, "この端末では端末AIが使えません"))
+        assertTrue(ScreenshotSupport.findByContentDescription(decor, "設定・診断")?.isShown != true)
+    }
+
+    @Test
     fun settings_aiSection_showsStatusAndButtons() {
         MainActivity.aiClientFactory = { FakeAiClient(OnDeviceStatus.NEEDS_DOWNLOAD) }
         val activity = launch()
@@ -138,7 +148,7 @@ class MainActivityAiCommentTest {
         assertNotNull("settings tab not found", settings)
         settings!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        val status = awaitText(activity, "状態: モデルが未準備です")
+        val status = awaitText(activity, "モデルが未準備です")
         assertNotNull("the AI section reports the status", status)
         assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "端末AI"))
         val diagFold = ScreenshotSupport.findByContentDescription(activity.window.decorView, "設定・診断")
@@ -146,9 +156,9 @@ class MainActivityAiCommentTest {
         diagFold!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(
-            "both action buttons are present inside 設定・診断",
-            ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "モデルを準備" } &&
-                ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "生成を試す" }
+            "only the preparation action is visible before a download",
+            ScreenshotSupport.textViews(activity.window.decorView).any { it.text?.toString() == "モデルを準備" && it.isShown } &&
+                ScreenshotSupport.textViews(activity.window.decorView).none { it.text?.toString() == "生成を試す" && it.isShown }
         )
     }
 }

@@ -112,14 +112,6 @@ internal fun showOutingHoursPicker(
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     })
 
-    root.addView(TextView(context).apply {
-        text = "帰宅が出発より早い時間なら、翌日の帰宅になります。"
-        textSize = 13f
-        setTextColor(palette.sub)
-        setPadding(0, dp(6), 0, dp(16))
-        setLineSpacing(dp(2).toFloat(), 1f)
-    })
-
     val hourLabels = (0..23).map { "${it}:00" }
     fun pickerRow(label: String, initial: Int, topMarginDp: Int): Spinner {
         val row = LinearLayout(context).apply {
@@ -194,10 +186,18 @@ internal fun showOutingHoursPicker(
         return spinner
     }
 
-    val start = pickerRow("出発", current.start, 0)
+    val start = pickerRow("出発", current.start, 16)
     val end = pickerRow("帰宅", current.end, 12)
 
+    val overnight = TextView(context).apply {
+        textSize = 14f
+        setTextColor(palette.ink)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setPadding(dp(4), dp(10), dp(4), 0)
+    }
+    root.addView(overnight)
     val helperNote = TextView(context).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         text = "出発と帰宅は別の時間を選んでください"
         textSize = 13f
         setTextColor(palette.error)
@@ -240,6 +240,9 @@ internal fun showOutingHoursPicker(
 
     fun updateValidation() {
         val same = start.selectedItemPosition == end.selectedItemPosition
+        val nextDay = end.selectedItemPosition < start.selectedItemPosition
+        overnight.text = if (nextDay) "翌日の${end.selectedItemPosition}時に帰宅" else ""
+        overnight.visibility = if (nextDay) View.VISIBLE else View.GONE
         saveButton.isEnabled = !same
         helperNote.visibility = if (same) View.VISIBLE else View.GONE
     }
