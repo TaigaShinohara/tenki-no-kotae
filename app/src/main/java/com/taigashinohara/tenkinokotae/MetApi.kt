@@ -88,7 +88,7 @@ object MetApi {
             "lightsnow" -> 71
             "snow" -> 73
             "heavysnow" -> 75
-            else -> 3
+            else -> -1
         }
     }
 

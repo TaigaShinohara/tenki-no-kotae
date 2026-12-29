@@ -72,11 +72,11 @@ class MainActivityNavigationTest {
         assertLaidOut(activity, "home")
 
         // Detail: v0.1.47 leads with the hourly strip; the 体感温度
-        // hero + UV最大 stat live in the くわしく fold. No figure.
-        clickTab(activity, "数値で見る")
+        // hero + UV最大 stat live in the 体感・UVと時間別の数値 fold. No figure.
+        clickTab(activity, "予報")
         assertNotNull(ScreenshotSupport.findByText(decor, "これからの予報"))
-        val fold = ScreenshotSupport.findByContentDescription(decor, "くわしく")
-        assertNotNull("detail should carry the くわしく fold", fold)
+        val fold = ScreenshotSupport.findByContentDescription(decor, "体感・UVと時間別の数値")
+        assertNotNull("detail should carry the 体感・UVと時間別の数値 fold", fold)
         fold!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(
@@ -169,13 +169,15 @@ class MainActivityNavigationTest {
 
     @Test
     @Suppress("DEPRECATION")
-    fun systemBack_returnsFromSubScreensAndTabs_andAnswerCardOpensDetail() {
+    fun systemBack_returnsFromSubScreensAndTabs_andAnswersStayPut() {
         val activity = launch()
         val decor = activity.window.decorView
 
-        // Tapping the 3-row answer card opens Detail.
+        // Reading or touching the packing list must not change tabs.
         val answerRow = decor.findViewWithTag<android.view.View>("answer/clothing")
-        (answerRow.parent as android.view.View).performClick()
+        assertTrue(!(answerRow.parent as android.view.View).performClick())
+        assertTrue(ScreenshotSupport.hasInstance(decor, PersonView::class.java))
+        clickTab(activity, "予報")
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(ScreenshotSupport.findByText(decor, "これからの予報"))
 

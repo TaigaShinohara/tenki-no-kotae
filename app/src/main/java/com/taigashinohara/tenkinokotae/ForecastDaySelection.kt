@@ -6,8 +6,10 @@ import java.time.LocalTime
 
 internal data class ForecastDates(
     val active: LocalDate, val next: LocalDate, val selected: LocalDate,
-    val nextAvailable: Boolean, val missingAutomaticNext: Boolean
-)
+    val activeAvailable: Boolean, val nextAvailable: Boolean, val preferred: LocalDate
+) {
+    val missingAutomaticNext get() = preferred == next && !nextAvailable
+}
 
 internal class ForecastDaySelection(private val prefs: SharedPreferences) {
     private var periodKey = ""
@@ -32,15 +34,33 @@ internal class ForecastDaySelection(private val prefs: SharedPreferences) {
         }
     }
 
+    fun preferredDate(active: ForecastTarget, widget: Boolean): LocalDate =
+        if (widget) active.widgetDate else preferredDate(
+            active.localNow.toLocalDate(), active.localNow.toLocalTime(), active.hours
+        )
+
+    /** Keep the user's choice separate from a temporary fallback when only one outing is available. */
+    private fun dates(
+        active: ForecastTarget, activeAvailable: Boolean, nextAvailable: Boolean, widget: Boolean
+    ): ForecastDates {
+        val preferred = preferredDate(active, widget)
+        val next = active.date.plusDays(1)
+        val selected = if (nextAvailable && (preferred == next || !activeAvailable)) next else active.date
+        return ForecastDates(active.date, next, selected, activeAvailable, nextAvailable, preferred)
+    }
+
+    /** Home may prefer tomorrow at 19:00. The widget stays on the way home until arrival. */
+    fun load(city: City, now: Long, widget: Boolean = false): Pair<ForecastDates, ForecastRecord>? {
+        val active = ForecastTarget.widget(prefs, now)
+        val (current, next) = ForecastStore.forOutings(prefs, city, now, active)
+        val days = dates(active, current != null, next != null, widget)
+        val record = (if (days.selected == days.active) current else next) ?: return null
+        return days to record
+    }
+
     fun resolve(forecast: Forecast, today: LocalDate, time: LocalTime, hours: OutingHours): ForecastDates {
-        val active = hours.activeDate(today, time)
-        val next = active.plusDays(1)
-        val preferred = preferredDate(today, time, hours)
-        val available = hours.offsets.any { offset ->
-            forecast.day(next.plusDays((offset / 24).toLong()).toString())?.hour(offset % 24) != null
-        }
-        val selected = if (available) preferred else active
-        return ForecastDates(active, next, selected, available, preferred == next && !available)
+        val active = ForecastTarget(hours.activeDate(today, time), hours, today.atTime(time))
+        return dates(active, active.score(forecast) > 0, active.next.score(forecast) > 0, widget = false)
     }
 }
 

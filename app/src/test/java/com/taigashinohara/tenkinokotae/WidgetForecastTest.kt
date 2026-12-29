@@ -204,6 +204,121 @@ class WidgetForecastTest {
         assertEquals(now-2000, ForecastStore.latest(prefs, city2, now, target)!!.fetchedAt)
     }
 
+    @Test fun eachDateCanUseItsOwnProviderWithoutChangingTheManualSelection() {
+        val now = at(date, "20:00")
+        val next = date.plusDays(1)
+        val selection = ForecastDaySelection(prefs)
+        val onlyToday = ScreenshotSupport.onDate(ScreenshotSupport.rainCacheJson(), date.minusDays(1))
+        val saved = ForecastStore.saveForOuting(prefs, city, ForecastSource.PRIMARY, onlyToday, now - 1, now - 1)
+        assertFalse(saved.preferredAvailable)
+        val fallback = selection.load(city, now)!!.first
+        assertTrue(fallback.missingAutomaticNext)
+        assertEquals(date, fallback.selected)
+        assertEquals(next, fallback.preferred)
+
+        val backup = ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, metHours(next, 7..22), now, now)
+        assertTrue(backup.preferredComplete)
+        val (days, tomorrow) = selection.load(city, now)!!
+        assertTrue(days.activeAvailable && days.nextAvailable)
+        assertEquals(next, days.selected)
+        assertEquals(ForecastSource.BACKUP, tomorrow.source)
+        assertEquals(date, WidgetSnapshot.load(app, now)!!.outingDate)
+        selection.choose(date)
+        assertEquals(ForecastSource.PRIMARY, selection.load(city, now)!!.second.source)
+        selection.choose(next)
+        assertEquals(ForecastSource.BACKUP, ForecastDaySelection(prefs).load(city, now)!!.second.source)
+    }
+
+    @Test fun tomorrowOnlyFallsBackUntilTheRemainingHoursArrive() {
+        val now = at(date, "10:00")
+        val next = date.plusDays(1)
+        val selection = ForecastDaySelection(prefs)
+        val saved = ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, metHours(next, 7..22), now, now)
+        assertFalse(saved.preferredAvailable)
+        val days = selection.load(city, now)!!.first
+        assertFalse(days.activeAvailable)
+        assertTrue(days.nextAvailable)
+        assertEquals(date, days.preferred)
+        assertEquals(next, days.selected)
+        assertEquals(next, WidgetSnapshot.load(app, now)!!.outingDate)
+
+        val onlyPast = metHours(date, 7..9)
+        val failure = runCatching {
+            ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, onlyPast, now + 1, now + 1)
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(now, selection.load(city, now + 1)!!.second.fetchedAt)
+
+        val restored = ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, metHours(date, 10..22), now + 2, now + 2)
+        assertTrue(restored.preferredComplete)
+        assertEquals(date, selection.load(city, now + 2)!!.first.selected)
+        assertNull(selection.load(city, now + 2 + ForecastStore.EXPIRY_MS))
+    }
+
+    @Test fun missingMeasurementsCannotEnableTomorrowOrCountAsAFreshResponse() {
+        val now = at(date, "20:00")
+        val next = date.plusDays(1)
+        val empty = metHours(next, 7..7)
+            .replace("\"wind_speed\":2", "\"wind_speed\":null")
+            .replace("\"ultraviolet_index_clear_sky\":1", "\"ultraviolet_index_clear_sky\":null")
+            .replace("\"precipitation_amount\":0", "\"precipitation_amount\":null")
+        val forecast = MetApi.parse(org.json.JSONObject(empty))
+        val days = ForecastDaySelection(prefs).resolve(forecast, date, LocalTime.of(20, 0), OutingHours())
+        assertFalse(days.nextAvailable)
+        val failure = runCatching {
+            ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, empty, now, now)
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertNull(ForecastDaySelection(prefs).load(city, now))
+    }
+
+    @Test fun shortResponseCannotDisplaceEitherOutingsCompleteRetainedForecast() {
+        val now = at(date, "10:00")
+        val next = date.plusDays(1)
+        val selection = ForecastDaySelection(prefs)
+        fun save(day: LocalDate, hours: IntRange, stamp: Long) {
+            ForecastStore.saveForOuting(prefs, city, ForecastSource.BACKUP, metHours(day, hours), stamp, stamp)
+        }
+        save(next, 7..22, now - 2)
+        save(date, 10..22, now - 1)
+        save(date, 10..11, now)
+        assertEquals(now - 1, selection.load(city, now)!!.second.fetchedAt)
+        selection.choose(next)
+        assertEquals(now - 2, selection.load(city, now)!!.second.fetchedAt)
+        val morning = at(next, "08:00")
+        assertEquals(now - 2, selection.load(city, morning)!!.second.fetchedAt)
+        save(next, 8..10, morning)
+        assertEquals(now - 2, selection.load(city, morning)!!.second.fetchedAt)
+        assertEquals(next, WidgetSnapshot.load(app, morning)!!.outingDate)
+    }
+
+    @Test fun afterArrivalWorkerTriesTomorrowEvenWhenTodayIsComplete() {
+        val now = at(date, "22:00")
+        val next = date.plusDays(1)
+        val onlyToday = ScreenshotSupport.onDate(ScreenshotSupport.rainCacheJson(), date.minusDays(1))
+        val observed = mutableListOf<ForecastSource>()
+        assertTrue(WidgetRefreshWorker.refreshForecast(prefs, city, { false }, { now }) { source ->
+            observed += source
+            if (source == ForecastSource.PRIMARY) onlyToday else metHours(next, 7..22)
+        })
+        assertEquals(ForecastSource.entries.toList(), observed)
+        val snapshot = WidgetSnapshot.load(app, now)!!
+        assertEquals(next, snapshot.outingDate)
+        assertFalse(snapshot.finished)
+        assertEquals("不要", snapshot.umbrella)
+    }
+
+    @Test fun afterArrivalWorkerKeepsFinishedOutingWhenTomorrowCannotBeFetched() {
+        val now = at(date, "22:30")
+        val onlyToday = ScreenshotSupport.onDate(ScreenshotSupport.rainCacheJson(), date.minusDays(1))
+        assertTrue(WidgetRefreshWorker.refreshForecast(prefs, city, { false }, { now }) {
+            if (it == ForecastSource.PRIMARY) onlyToday else error("offline")
+        })
+        val snapshot = WidgetSnapshot.load(app, now)!!
+        assertEquals(date, snapshot.outingDate)
+        assertTrue(snapshot.finished)
+    }
+
     @Test fun workerDiscardsWrongDayAndFallsBackToAvailablePartialHours() {
         val now = at(date, "19:30")
         val observed = mutableListOf<ForecastSource>()
@@ -431,5 +546,38 @@ class WidgetForecastTest {
         prefs.edit().putString("city", "大阪").commit()
         TenkiWidgetProvider.requestUpdate(app, now)
         assertEquals("外出の予報を取得できていません", headline.text.toString())
+    }
+
+    @Test fun compactWidgetResetsItsColorsAndTimestampWhenTheCityHasNoForecast() {
+        val now = at(date, "10:00")
+        ForecastStore.save(prefs, city, ForecastSource.PRIMARY, ScreenshotSupport.sunnyCacheJson(), now, now)
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val host = org.robolectric.Shadows.shadowOf(manager)
+        val id = host.createWidget(TenkiWidgetProvider::class.java, R.layout.widget_tenki)
+        manager.updateAppWidgetOptions(id, android.os.Bundle().apply {
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+            putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 110)
+        })
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val first = host.getViewFor(id)
+        assertEquals(android.view.View.GONE, first.findViewById<android.view.View>(R.id.widget_headline).visibility)
+        assertEquals(0xff1e2c5f.toInt(), first.findViewById<android.widget.TextView>(R.id.widget_answers).currentTextColor)
+        prefs.edit().putString("city", "札幌").apply()
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val empty = host.getViewFor(id)
+        val headline = empty.findViewById<android.widget.TextView>(R.id.widget_headline)
+        assertEquals(android.view.View.VISIBLE, headline.visibility)
+        assertEquals(0xfff5f1ea.toInt(), headline.currentTextColor)
+        assertEquals(0xfff5f1ea.toInt(), empty.findViewById<android.widget.TextView>(R.id.widget_answers).currentTextColor)
+        assertEquals(0xffb9c4ce.toInt(), empty.findViewById<android.widget.TextView>(R.id.widget_city).currentTextColor)
+        assertTrue(empty.findViewById<android.widget.TextView>(R.id.widget_city).text.startsWith("札幌"))
+        assertEquals("", empty.findViewById<android.widget.TextView>(R.id.widget_updated).text.toString())
+        assertEquals(android.view.View.GONE, empty.findViewById<android.view.View>(R.id.widget_updated).visibility)
+        assertEquals(android.view.View.GONE, empty.findViewById<android.view.View>(R.id.widget_person).visibility)
+        prefs.edit().putString("city", city.name).apply()
+        TenkiWidgetProvider.requestUpdate(app, now)
+        val restored = host.getViewFor(id)
+        assertEquals(android.view.View.VISIBLE, restored.findViewById<android.view.View>(R.id.widget_updated).visibility)
+        assertEquals(0xff1e2c5f.toInt(), restored.findViewById<android.widget.TextView>(R.id.widget_answers).currentTextColor)
     }
 }

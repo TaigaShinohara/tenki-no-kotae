@@ -62,15 +62,19 @@ class MainActivityPersonIntroTest {
         )
         assertNotNull(
             "intro should show the day's whole figure",
-            ScreenshotSupport.findByContentDescription(decor, "今日の人の全身像")
+            ScreenshotSupport.findByContentDescription(decor, "外出時の服装と持ち物")
         )
-        for (point in listOf(
-            "毎朝、天気に合わせて着替えて待っている",
-            "着ている服が、その日の「どうしたらいいか」の答え",
-            "着せ替えで変えられるのは、色と柄だけ。形は天気のまま"
-        )) {
-            assertNotNull("intro point missing: $point", ScreenshotSupport.findByText(decor, point))
-        }
+        assertNotNull(ScreenshotSupport.findByText(decor, "天気に合わせて、服装や表情が変わります"))
+        val dress = decor.findViewWithTag<android.view.View>("dress-up")
+        assertTrue(dress.performClick())
+        shadowOf(Looper.getMainLooper()).idle()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue(dialog.isShowing)
+        val sheet = dialog.window!!.decorView
+        sheet.findViewWithTag<android.view.View>("服/セージグリーン").performClick()
+        ScreenshotSupport.findByText(sheet, "閉じる")!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single().spec.top == DressTop.SAGE)
         val back = ScreenshotSupport.findByText(decor, "ホームにもどる")
         assertNotNull("intro should offer a way back", back)
         back!!.performClick()

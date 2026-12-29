@@ -1,9 +1,12 @@
 package com.taigashinohara.tenkinokotae
 
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -132,7 +135,9 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
         ))
     }
     // Keep the controls reachable even in a short landscape window.
-    val scrollPreview = context.resources.configuration.screenHeightDp < 480
+    val config = context.resources.configuration
+    val scrollPreview = config.screenHeightDp < 480 || config.fontScale >= 1.6f
+    val columns = if (config.screenWidthDp < 350 || config.fontScale >= 1.3f) 2 else 3
     if (!scrollPreview) root.addView(previewFrame)
     val col = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -162,7 +167,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
         })
         var row: LinearLayout? = null
         names.forEachIndexed { i, (name, display) ->
-            if (i % 3 == 0) row = LinearLayout(context).also { col.addView(it) }
+            if (i % columns == 0) row = LinearLayout(context).also { col.addView(it) }
             val labelView = TextView(context).apply {
                 text = display
                 textSize = 12f
@@ -184,7 +189,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
                 isClickable = true
                 isFocusable = true
                 addView(picture(i).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
-                    LinearLayout.LayoutParams(dp(56), dp(if (group == "服") 104 else 64)))
+                    LinearLayout.LayoutParams(dp(56), dp(64)))
                 addView(labelView)
                 setOnClickListener { pick(i) }
             }
@@ -210,17 +215,22 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
             })
         }
         // Keep the tiles of a short last row as wide as the others.
-        repeat((3 - names.size % 3) % 3) {
+        repeat((columns - names.size % columns) % columns) {
             row!!.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
     }
-    // Only the clothes differ between these pictures: no umbrella, hat or mood.
+    // Keep the original outfit visible as the reset choice. Dye only the full preview,
+    // never a row of full-resolution portraits during the dialog's first frame.
     val plain = weather.copy(
         held = PersonHeld.NONE, head = PersonHead.NONE,
         mood = PersonMood.NONE, sweat = false, shiver = false
     )
     picker("服の色と柄（形は天気に合わせます）", "服", DressTop.entries.map { it.label to it.displayLabel }, { selection.top.ordinal },
-        { PersonView(context, plain.copy(top = DressTop.entries[it])) }) {
+        { index ->
+            val top = DressTop.entries[index]
+            if (top == DressTop.AUTO) PersonView(context, plain.copy(top = DressTop.AUTO))
+            else FabricSample(context, top)
+        }) {
         choose(selection.copy(top = DressTop.entries[it]))
     }
     val cold = PersonFigure.spec(5, Rules.UmbrellaLevel.NONE, 0.0).copy(shiver = false)
@@ -251,6 +261,27 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
     dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     dialog.show()
     return dialog
+}
+
+/** Same fabric as the portrait, enlarged enough to distinguish the weave. */
+@SuppressLint("ViewConstructor") // The picker supplies a runtime pattern. No XML inflation.
+private class FabricSample(context: Context, top: DressTop) : View(context) {
+    private val pattern = DressFabric.shader(top)
+    private val fabric = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = pattern }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val scale = minOf(w, h) / 220f
+        pattern.setLocalMatrix(Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(w / 2f, h / 2f)
+        })
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val inset = width * 0.08f
+        val y = (height - width) / 2f + inset
+        canvas.drawRoundRect(inset, y, width - inset, height - y, inset, inset, fabric)
+    }
 }
 
 /** The neckline and chest only, large enough to compare muffler patterns. */

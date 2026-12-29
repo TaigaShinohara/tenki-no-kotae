@@ -106,37 +106,56 @@ internal object DressFabric {
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
         val limit = cloth.tolerance * cloth.tolerance
-        val flat = BooleanArray(w * h) { i ->
-            val y = i / w
-            pixels[i] ushr 24 >= 200 && (cloth.bottom == Int.MAX_VALUE || y in 300..cloth.bottom) &&
-                distance(pixels[i], cloth.base) <= limit
+        val first = if (cloth.bottom == Int.MAX_VALUE) 0 else minOf(300, h)
+        val end = minOf(h - 1, cloth.bottom) + 1
+        val flat = BooleanArray(pixels.size)
+        for (i in first * w until end * w) {
+            val pixel = pixels[i]
+            flat[i] = pixel ushr 24 >= 200 && distance(pixel, cloth.base) <= limit
         }
-        // 1 = the inside of the cloth; 2..5 = its edge, within four pixels. Requiring a full
-        // 3x3 block skips the one-pixel blends along other outlines that merely match in colour.
-        val reach = IntArray(w * h)
-        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+        // Require three solid rows of three pixels. Avoid allocating ranges and iterators
+        // per pixel, particularly on a cold start before the runtime has optimized this loop.
+        fun solidRow(i: Int) = flat[i] && flat[i - 1] && flat[i + 1]
+        val reach = ByteArray(pixels.size)
+        for (y in first + 1 until end - 1) for (x in 1 until w - 1) {
             val i = y * w + x
-            if ((-1..1).all { dy -> (-1..1).all { dx -> flat[i + dy * w + dx] } }) reach[i] = 1
+            if (solidRow(i) && solidRow(i - w) && solidRow(i + w)) reach[i] = 1
         }
-        for (step in 2..5) for (i in pixels.indices) {
-            if (reach[i] != 0 || pixels[i] ushr 24 == 0 || !onEdge(pixels[i], cloth, limit * 2)) continue
-            val x = i % w
-            val near = (x > 0 && reach[i - 1] == step - 1) || (x < w - 1 && reach[i + 1] == step - 1) ||
-                (i >= w && reach[i - w] == step - 1) || (i + w < pixels.size && reach[i + w] == step - 1)
-            if (near) reach[i] = step
+        // Only test colour blends on the four-pixel fringe of the garment.
+        val startPixel = maxOf(0, first - 4) * w
+        val endPixel = minOf(h, end + 4) * w
+        for (step in 2..5) {
+            val previous = (step - 1).toByte()
+            for (i in startPixel until endPixel) {
+                if (reach[i].toInt() != 0 || pixels[i] ushr 24 == 0) continue
+                val x = i % w
+                val near = (x > 0 && reach[i - 1] == previous) || (x < w - 1 && reach[i + 1] == previous) ||
+                    (i >= w && reach[i - w] == previous) || (i + w < pixels.size && reach[i + w] == previous)
+                if (near && onEdge(pixels[i], cloth, limit * 2)) reach[i] = step.toByte()
+            }
         }
         val inkLight = light(cloth.ink)
         val range = light(cloth.base) - inkLight
         val low = inkLight + range * 0.3f
         val high = inkLight + range * 0.85f
-        for (i in pixels.indices) {
-            if (reach[i] == 0) continue
+        // Fetch the small tile once. Reading individual pixels crosses into native
+        // code many thousands of times for just one coat.
+        val tw = tile.width
+        val th = tile.height
+        val colors = IntArray(tw * th)
+        tile.getPixels(colors, 0, tw, 0, 0, tw, th)
+        val columns = IntArray(w) { Math.floorMod((left + it * scaleX + tw / 2f).roundToInt(), tw) }
+        val rows = IntArray(h) { Math.floorMod((top + it * scaleY).roundToInt(), th) * tw }
+        for (i in startPixel until endPixel) {
+            if (reach[i].toInt() == 0) continue
             val pixel = pixels[i]
-            val amount = if (reach[i] == 1 || flat[i]) 1f else ((light(pixel) - low) / (high - low)).coerceIn(0f, 1f)
+            val amount = if (reach[i].toInt() == 1 || flat[i]) 1f else ((light(pixel) - low) / (high - low)).coerceIn(0f, 1f)
             if (amount == 0f) continue
-            val tx = Math.floorMod((left + (i % w) * scaleX + tile.width / 2f).roundToInt(), tile.width)
-            val ty = Math.floorMod((top + (i / w) * scaleY).roundToInt(), tile.height)
-            val color = tile.getPixel(tx, ty)
+            val color = colors[rows[i / w] + columns[i % w]]
+            if (amount == 1f) {
+                pixels[i] = (pixel and 0xff000000.toInt()) or (color and 0xffffff)
+                continue
+            }
             fun mix(shift: Int): Int {
                 val from = cloth.ink shr shift and 255
                 return (from + ((color shr shift and 255) - from) * amount).roundToInt() shl shift
@@ -146,18 +165,20 @@ internal object DressFabric {
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
+    private val channels = intArrayOf(16, 8, 0)
+
     /** Whether [pixel] is a blend of this cloth and its outline, not skin or another garment. */
     private fun onEdge(pixel: Int, cloth: Cloth, limit: Int): Boolean {
         var dot = 0f
         var length = 0f
-        for (shift in intArrayOf(16, 8, 0)) {
+        for (shift in channels) {
             val axis = (cloth.base shr shift and 255) - (cloth.ink shr shift and 255)
             dot += ((pixel shr shift and 255) - (cloth.ink shr shift and 255)) * axis
             length += axis * axis
         }
         val t = (dot / length).coerceIn(0f, 1f)
         var off = 0f
-        for (shift in intArrayOf(16, 8, 0)) {
+        for (shift in channels) {
             val from = cloth.ink shr shift and 255
             val d = (pixel shr shift and 255) - (from + ((cloth.base shr shift and 255) - from) * t)
             off += d * d

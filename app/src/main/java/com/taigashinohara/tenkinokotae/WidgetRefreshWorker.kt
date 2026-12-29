@@ -66,10 +66,11 @@ class WidgetRefreshWorker(context: Context, parameters: WorkerParameters) : Work
                     val body = fetch(source)
                     if (cancelled()) return false
                     val fetchedAt = clock()
-                    val target = ForecastTarget.widget(prefs, fetchedAt)
-                    val record = ForecastStore.save(prefs, city, source, body, requestedAt, fetchedAt, target)
+                    val saved = ForecastStore.saveForOuting(
+                        prefs, city, source, body, requestedAt, fetchedAt, widget = true
+                    )
                     hasUsable = true
-                    if (target.score(record.forecast) == target.completeScore) return true
+                    if (saved.preferredComplete) return true
                 } catch (_: Exception) {
                     if (cancelled()) return false
                 }

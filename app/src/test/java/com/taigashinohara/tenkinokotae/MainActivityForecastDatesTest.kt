@@ -40,16 +40,16 @@ class MainActivityForecastDatesTest {
 
     @Test fun chosenDayTravelsBetweenHomeAndDetailInBothDirections() {
         val decor = launch().window.decorView
-        tap(decor, "数値で見る")
+        tap(decor, "予報")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る")!!.isSelected)
         tap(decor, "今日の天気を見る")
         tap(decor, "ホーム")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!.isSelected)
         tap(decor, "明日の天気を見る")
-        tap(decor, "数値で見る")
+        tap(decor, "予報")
         assertTrue(ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る")!!.isSelected)
-        // v0.1.47: the hero figures live in the くわしく fold.
-        tap(decor, "くわしく")
+        // v0.1.47: the hero figures live in the 体感・UVと時間別の数値 fold.
+        tap(decor, "体感・UVと時間別の数値")
         assertNotNull(ScreenshotSupport.findByText(decor, "体感温度（外出中の平均）"))
         assertNotNull(ScreenshotSupport.findByText(decor, "最高気温"))
         assertNotNull(ScreenshotSupport.findByText(decor, "最低気温"))
@@ -143,7 +143,7 @@ class MainActivityForecastDatesTest {
         hourly.getJSONArray("apparent_temperature").put(start + 2, org.json.JSONObject.NULL)
         val decor = launch(overnight = true, cache = response.toString()).window.decorView
         tap(decor, "今日の天気を見る")
-        tap(decor, "数値で見る")
+        tap(decor, "予報")
         val chart = ScreenshotSupport.allViews(decor).single { it.contentDescription?.startsWith("時間別のグラフ") == true }
         assertTrue(chart.contentDescription.contains("22時は0%、23時は未取得、翌0時は85%"))
         ScreenshotSupport.drawToBitmap(chart).captureRoboImage(ScreenshotSupport.goldenFile("rain_chart_mixed.png"))
@@ -158,15 +158,20 @@ class MainActivityForecastDatesTest {
         hourly.getJSONArray("precipitation").put(midnight + 1, 0.04)
         hourly.keys().forEach { hourly.getJSONArray(it).remove(midnight) }
         val decor = launch(overnight = true, cache = forecast.toString()).window.decorView
-        tap(decor, "数値で見る")
-        // v0.1.47: the full hourly table lives in the くわしく fold.
-        val header = ScreenshotSupport.findByContentDescription(decor, "くわしく")!!
+        tap(decor, "予報")
+        // v0.1.47: the full hourly table lives in the 体感・UVと時間別の数値 fold.
+        val header = ScreenshotSupport.findByContentDescription(decor, "体感・UVと時間別の数値")!!
+        val scroll = ScreenshotSupport.allViews(decor).filterIsInstance<ScrollView>().single()
+        // Upper content can grow with font metrics and the acquisition row. Bring the control
+        // into view before focusing it, as a keyboard user would.
+        scroll.scrollTo(0, scroll.getChildAt(0).height)
         header.isFocusableInTouchMode = true
         assertTrue(header.requestFocus())
-        val scroll = ScreenshotSupport.allViews(decor).filterIsInstance<ScrollView>().single()
-        scroll.scrollTo(0, 100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(header.isFocused && header.getGlobalVisibleRect(android.graphics.Rect()))
         val position = scroll.scrollY
-        tap(decor, "くわしく")
+        assertTrue(position > 0)
+        tap(decor, "体感・UVと時間別の数値")
         assertTrue(header.isFocused)
         assertEquals(position, scroll.scrollY)
         fun row(label: String) = ScreenshotSupport.findByText(decor, label)!!.parent as android.view.ViewGroup
@@ -178,7 +183,7 @@ class MainActivityForecastDatesTest {
         assertEquals("0.1未満", values[4])
         assertEquals("1016.0", values[5])
         assertTrue(one.contentDescription.contains("降水確率 未取得、雨量 0.1 mm未満"))
-        tap(decor, "くわしく")
+        tap(decor, "体感・UVと時間別の数値")
         assertNull(ScreenshotSupport.findByText(decor, "翌0時"))
         assertTrue(header.isFocused)
     }

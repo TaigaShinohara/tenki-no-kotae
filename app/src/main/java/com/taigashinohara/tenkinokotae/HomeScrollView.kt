@@ -19,7 +19,8 @@ internal class HomeScrollView(
     /** 余裕があるときの人物の高さ（dp）。人物を出さない日は null。 */
     private val preferredDp: Int?,
     private val padRatio: Float,
-    private val steps: List<List<() -> Unit>>
+    private val steps: List<List<() -> Unit>>,
+    private val supplement: View? = null
 ) : ScrollView(ctx) {
     private var applied = 0
 
@@ -52,6 +53,7 @@ internal class HomeScrollView(
         var height = column.paddingTop + column.paddingBottom
         for (i in 0 until column.childCount) {
             val child = column.getChildAt(i)
+            if (child === supplement || child.visibility == View.GONE) continue
             val margins = child.layoutParams as LinearLayout.LayoutParams
             height += child.measuredHeight + margins.topMargin + margins.bottomMargin
         }

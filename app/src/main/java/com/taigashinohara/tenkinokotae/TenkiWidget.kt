@@ -57,18 +57,10 @@ object WidgetSnapshot {
     internal fun load(ctx: Context, now: Long): Data? {
         val prefs = ForecastStore.preferences(ctx)
         val city = ForecastStore.city(prefs) ?: return null
-        val current = ForecastTarget.widget(prefs, now)
-        // 帰宅したら、次に要るのは翌日の答え。その予報が無ければ終わった外出のまま示す。
-        val next = current.copy(date = current.date.plusDays(1))
-        return (if (current.finished) load(prefs, city, next, now) else null) ?: load(prefs, city, current, now)
-    }
-
-    private fun load(
-        prefs: android.content.SharedPreferences, city: City, target: ForecastTarget, now: Long
-    ): Data? {
-        val stored = ForecastStore.latest(prefs, city, now, target) ?: return null
+        val (days, stored) = ForecastDaySelection(prefs).load(city, now, widget = true) ?: return null
         val local = Instant.ofEpochMilli(now).atZone(tokyo)
-        val (date, hours) = target
+        val date = days.selected
+        val hours = prefs.outingHours()
         // The same borrowed yesterday as Home, so the day-over-day state agrees with its headline.
         val comparison = ForecastStore.previousDay(prefs, city, local.toLocalDate(), now)
             ?.takeIf { stored.source == ForecastSource.BACKUP && stored.forecast.day(it.date) == null }
@@ -246,8 +238,17 @@ class TenkiWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_tenki)
             if (data == null) {
                 val prefs = ForecastStore.preferences(context)
-                val date = prefs.outingHours().activeDate(local.toLocalDate(), local.toLocalTime())
+                val date = ForecastTarget.widget(prefs, local.toInstant().toEpochMilli()).widgetDate
                 val city = ForecastStore.city(prefs)
+                // A launcher can reapply this layout to a previous day or compact face.
+                val padding = (8 * context.resources.displayMetrics.density).toInt()
+                views.setViewPadding(R.id.widget_root, padding, padding, padding, padding)
+                views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg)
+                views.setTextColor(R.id.widget_city, WIDGET_CITY_NIGHT)
+                views.setTextColor(R.id.widget_answers, WIDGET_INK)
+                views.setTextColor(R.id.widget_updated, WIDGET_UPDATED_NIGHT)
+                views.setViewVisibility(R.id.widget_city, if (city == null) View.GONE else View.VISIBLE)
+                views.setViewVisibility(R.id.widget_updated, View.GONE)
                 views.setTextViewText(R.id.widget_city, city?.let { "${it.name}　${outingLabel(date, local.toLocalDate())}" }.orEmpty())
                 views.setViewVisibility(R.id.widget_headline, View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, if (city == null) "地域を選んでください" else "外出の予報を取得できていません")
@@ -300,6 +301,8 @@ class TenkiWidgetProvider : AppWidgetProvider() {
                     if (dayFace) WIDGET_SUB_DAY else WIDGET_UPDATED_NIGHT
                 )
                 val outing = outingLabel(data.outingDate, local.toLocalDate(), data.activeReturnHour)
+                views.setViewVisibility(R.id.widget_city, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_updated, View.VISIBLE)
                 views.setTextViewText(R.id.widget_city, "${data.city}　$outing" + if (data.finished) "（終了）" else "")
                 views.setViewVisibility(R.id.widget_headline, if (compact) View.GONE else View.VISIBLE)
                 views.setTextViewText(R.id.widget_headline, data.headline)

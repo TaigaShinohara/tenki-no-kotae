@@ -65,7 +65,7 @@ class MainActivityAiExplainTest {
         shadowOf(Looper.getMainLooper()).idle()
         ScreenshotSupport.awaitSettled(activity)
         ScreenshotSupport.repinClock()
-        val tab = ScreenshotSupport.findByContentDescription(activity.window.decorView, "数値で見る")
+        val tab = ScreenshotSupport.findByContentDescription(activity.window.decorView, "予報")
         assertNotNull("detail tab not found", tab)
         tab!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()

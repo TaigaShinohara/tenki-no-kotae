@@ -229,6 +229,21 @@ class DressUpTest {
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         shadowOf(Looper.getMainLooper()).idle()
         val decorDialog = dialog.window!!.decorView
+        // Extra dyed PersonViews in the picker used to scan the entire original bitmap
+        // once per pattern before Android could show the first frame of this dialog.
+        val portraits = ScreenshotSupport.allViews(decorDialog).filterIsInstance<PersonView>()
+        val preview = previewOf(decorDialog)
+        assertEquals(listOf(DressTop.AUTO), portraits.filter { it != preview }.map { it.spec.top })
+        for (design in designs) {
+            val option = ScreenshotSupport.findByContentDescription(decorDialog, "服、${design.label}")!!
+            val sample = (option as android.view.ViewGroup).getChildAt(0)
+            val image = Bitmap.createBitmap(sample.width, sample.height, Bitmap.Config.ARGB_8888)
+            sample.draw(Canvas(image))
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            assertTrue("$design must show its base colour", pixels.count { it == design.color } > pixels.size / 8)
+            if (design.detail != 0) assertTrue("$design must show the weave", design.detail in pixels)
+        }
         val names = DressTop.entries.map { "服、${it.label}" } + DressScarf.entries.map { "マフラー、${it.label}" }
         val min = (48 * app.resources.displayMetrics.density).toInt()
         for (name in names) {
