@@ -379,10 +379,16 @@ class OutingAdviceTest {
         assertFalse(outingAdvice(Forecast(listOf(day())), date, now = date.atTime(22, 0)).settled)
     }
 
-    @Test fun yesterdaysClothesNeedEveryMatchingHour() {
-        val full = Forecast(listOf(day(date.minusDays(1)), day()))
-        assertEquals(1, outingAdvice(full, date).previousClothing?.rank)
-        val gap = Forecast(listOf(day(date.minusDays(1), 0..20), day()))
-        assertNull(outingAdvice(gap, date).previousClothing)
+    @Test fun todaysClothesDoNotDependOnTheAvailabilityOfYesterdaysForecast() {
+        val today = day()
+        val full = outingAdvice(Forecast(listOf(day(date.minusDays(1)), today)), date)
+        val gap = outingAdvice(Forecast(listOf(day(date.minusDays(1), 0..20), today)), date)
+        val missing = outingAdvice(Forecast(listOf(today)), date)
+        for (advice in listOf(full, gap, missing)) {
+            assertEquals(1, advice.clothing?.rank)
+            assertEquals("薄手のシャツで", advice.headline(Rules.pressure(today, 1), null, "昨日", "今日").big)
+        }
+        assertNotNull(full.diffHeadline("昨日"))
+        assertNull(missing.diffHeadline("昨日"))
     }
 }

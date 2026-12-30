@@ -228,6 +228,59 @@ class JourneyTest {
         assertEquals(0, calls.get())
     }
 
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun doubleTextOnShortScreenKeepsWholeGarmentsAndTheUmbrellaAboveTheFold() {
+        RuntimeEnvironment.setFontScale(2f)
+        ScreenshotSupport.seedCache(app, ScreenshotSupport.weatherCacheJson(
+            code = 0, prob = 0, prec = 0.0, base = 4.0, amp = 0.0, uvPeak = 4.0,
+            dailyMax = List(3) { 4.0 }, dailyMin = List(3) { 4.0 }, dailyUv = List(3) { 4.0 }
+        ))
+        launch()
+        capture("double_text_cold_day")
+        val hours = view("home-hours") as TextView
+        assertEquals(1, hours.lineCount)
+        assertTrue(hours.contentDescription.contains("帰宅まで"))
+        val clothes = view("answer/clothing")
+        val outfit = ScreenshotSupport.textViews(clothes).first()
+        assertEquals("厚手ニット＋\n冬コート＋\nマフラー", outfit.text.toString())
+        assertEquals(3, outfit.lineCount)
+        assertFalse(clothes.contentDescription.contains('\n'))
+        val umbrella = view("answer/umbrella")
+        fun bottom(v: View) = IntArray(2).also(v::getLocationInWindow)[1] + v.height
+        assertTrue(bottom(clothes) < bottom(umbrella))
+        assertTrue(bottom(umbrella) <= bottom(view("home-scroll")))
+        assertTrue(bottom(view("answer/sunscreen")) <= bottom(view("home-scroll")))
+        val city = ScreenshotSupport.findByContentDescription(decor, "地点を変更、大阪") as TextView
+        val next = text("明日")!!
+        assertEquals(1, city.lineCount)
+        assertEquals(1, next.lineCount)
+        assertTrue(bottom(city) > bottom(next) - next.height)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun shortScreenWithLargeTextShowsTheActualOutfitAndUmbrellaTogether() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        ScreenshotSupport.seedCache(app, ScreenshotSupport.weatherCacheJson(
+            code = 0, prob = 0, prec = 0.0, base = 7.0, amp = 0.0, uvPeak = 4.0,
+            dailyMax = List(3) { 7.0 }, dailyMin = List(3) { 7.0 }, dailyUv = List(3) { 4.0 }
+        ))
+        launch()
+        capture("first_cold_day")
+        val scroll = view("home-scroll")
+        fun bottom(v: View) = IntArray(2).also(v::getLocationInWindow)[1] + v.height
+        val clothes = view("answer/clothing")
+        val umbrella = view("answer/umbrella")
+        assertTrue(clothes.isAccessibilityHeading)
+        assertTrue(clothes.contentDescription.contains("コート"))
+        assertTrue(umbrella.contentDescription.contains("雨傘は不要"))
+        assertTrue(bottom(clothes) <= bottom(scroll))
+        assertTrue(bottom(umbrella) <= bottom(scroll))
+        val sunscreen = view("answer/sunscreen")
+        assertTrue(sunscreen.contentDescription.contains("塗ると安心"))
+        assertTrue(bottom(sunscreen) <= bottom(scroll))
+        assertNull(text("昨日と同じ服で"))
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
     fun enlargedForecastAndSettingsStayReachable() {
         RuntimeEnvironment.setFontScale(1.6f)

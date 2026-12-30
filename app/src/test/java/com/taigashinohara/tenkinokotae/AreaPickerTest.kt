@@ -69,7 +69,7 @@ class AreaPickerTest {
         val activity = launch()
         val decor = activity.window.decorView
         assertNotNull(picker(decor))
-        assertNotNull(ScreenshotSupport.findByText(decor, "近くの地点を選ぶ"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "予報地点を選ぶ"))
         val back = MainActivity::class.java.getDeclaredField("backCallbackRegistered").apply { isAccessible = true }
         assertFalse("initial back must go to the system", back.getBoolean(activity))
         assertFalse("tabs wait for an area", ScreenshotSupport.findByContentDescription(decor, "設定")!!.isShown)
@@ -79,6 +79,11 @@ class AreaPickerTest {
             val chip = decor.findViewWithTag<View>("地点/${area.name}")
             assertTrue("${area.name} is ${chip.height}px", chip.height >= min)
             assertEquals("${area.name}、${area.prefecture}", chip.contentDescription)
+            val row = chip.parent as View
+            assertEquals("${area.name} must fit inside its row", 0, chip.top)
+            assertEquals("${area.name} row height", row.height, chip.bottom)
+            val label = chip as android.widget.TextView
+            assertTrue("${area.name} text must fit", label.layout.height <= chip.height)
         }
         assertTrue(prefs.all.keys.none { it == "city" || it.startsWith("cache_") || it.startsWith("metcache_") })
         capture(activity, "area_first.png")
@@ -92,13 +97,31 @@ class AreaPickerTest {
         capture(launch(), "area_night.png", night = true)
     }
 
+    @Test fun unsupportedCityKeepsAllActualStationsAvailableWithoutRewritingTheQuery() {
+        val decor = launch().window.decorView
+        seed("横浜")
+        val search = decor.findViewWithTag<EditText>("area-search")
+        search.setText("川崎市")
+        idle()
+        assertEquals("川崎市", search.text.toString())
+        assertFalse(prefs.contains("city"))
+        for (city in Cities.list) assertNotNull(decor.findViewWithTag<View>("地点/${city.name}"))
+        val choice = decor.findViewWithTag<android.widget.TextView>("地点/横浜")
+        assertEquals("神奈川県\n横浜", choice.text.toString())
+        assertEquals("横浜、神奈川県", choice.contentDescription)
+        assertTrue(choice.performClick())
+        idle()
+        assertEquals("横浜", prefs.getString("city", null))
+        assertNull(picker(decor))
+    }
+
     @Test fun choosingASearchedAreaOpensItsAnswer() {
         val activity = launch()
         seed("仙台")
         val decor = activity.window.decorView
         val search = decor.findViewWithTag<EditText>("area-search")
         search.setText("ない街")
-        assertNotNull(ScreenshotSupport.findByText(decor, "該当する地点がありません。近くの市や都道府県でお試しください"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "該当なし。全47地点を表示"))
         search.setText("宮城")
         assertNull(decor.findViewWithTag<View>("地点/札幌"))
         val clear = decor.findViewWithTag<View>("area-clear")

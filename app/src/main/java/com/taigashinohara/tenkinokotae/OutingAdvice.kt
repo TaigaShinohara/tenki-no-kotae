@@ -34,8 +34,6 @@ data class OutingAdvice(
     val comparisonPhrase: String?,
     /** 前日比の数値（外出窓の同一時刻同士の平均差）。比べる時刻が無い日は null。[comparisonPhrase] と同じ材料。 */
     val comparisonDiff: Double?,
-    /** 前日の同じ時間帯の服装。全時間がそろわない日は null（「同じ服で」と言い切らない）。 */
-    val previousClothing: Rules.Clothing? = null,
     /** 天気への備えの一言（雪・雨の強風・猛暑）。 */
     val weatherNote: String? = null,
     /** 外出の終わりまで、この服のままで足りると予報から言える。 */
@@ -153,11 +151,6 @@ fun outingAdvice(
         (temperature - previousTemperature).takeIf(Double::isFinite)
     }
     val comparisonDiff = if (matchedDiffs.isEmpty()) null else matchedDiffs.average()
-    val previousEntries = decisionHours.mapNotNull { previous[it] }
-        .filter { it.apparent.isFinite() && it.wind.isFinite() }
-    val previousClothing = if (previousEntries.size < expected || clothingIncomplete) null else {
-        Rules.clothing(previousEntries.map { it.apparent }.average(), previousEntries.maxOf { it.wind }, feelOffset)
-    }
     val comparisonPhrase = comparisonDiff?.let {
         Rules.diffWord(it, base, temperatures.takeIf { t -> t.isNotEmpty() }?.average()).phrase
     }
@@ -241,7 +234,7 @@ fun outingAdvice(
         clothingPartial = clothing != null && clothingIncomplete, remainingTrip = currentOffset != null,
         finished = finished, decisionWindow = decisionWindow, returnHourLabel = returnHour,
         comparisonPhrase = comparisonPhrase, comparisonDiff = comparisonDiff,
-        previousClothing = previousClothing, weatherNote = weatherNote, settled = settled
+        weatherNote = weatherNote, settled = settled
     )
 }
 

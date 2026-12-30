@@ -38,6 +38,15 @@ class CitiesTest {
         assertTrue(Cities.grouped("存在しない").isEmpty())
     }
 
+    @Test fun explicitPrefectureInAnAddressFindsItsActualForecastStation() {
+        fun names(query: String) = Cities.grouped(query).flatMap { it.second }.map { it.name }
+        assertEquals(listOf("横浜"), names("神奈川県川崎市"))
+        assertEquals(listOf("札幌"), names("北海道旭川市"))
+        assertEquals(listOf("京都"), names("京都府宇治市"))
+        assertEquals(listOf("東京"), names("東京都府中市"))
+        assertTrue(names("川崎市").isEmpty())
+    }
+
     @Test fun townAndPrefectureReadingsIncludeKanaAndMunicipalSuffixes() {
         for (city in Cities.list) {
             assertTrue(Cities.grouped(city.prefecture).flatMap { it.second }.contains(city))

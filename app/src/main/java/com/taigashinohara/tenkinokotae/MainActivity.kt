@@ -1371,8 +1371,16 @@ class MainActivity : Activity() {
         }
         val noteView = if (note.isNotEmpty()) text(note, 13f, sub) else null
         val words = LinearLayout(this).apply {
-            val availPx = (resources.displayMetrics.widthPixels - dp(108)).coerceAtLeast(0)
-            val beside = fontScale() <= 1f && noteView != null &&
+            // Allow a short note beside its answer at the user's actual font size.
+            // Subtract page and list insets, icon, gap and rounding allowance.
+            val availPx = resources.displayMetrics.widthPixels - dp(36 + 8 + 24 + 12 + 4)
+            if (key == "clothing" && answersBeforePortrait() && main.paint.measureText(answer) > availPx) {
+                // Break between garments, keeping the unbroken wording for accessibility.
+                main.text = answer.replace("＋", "＋\n").lines().joinToString("\n") {
+                    if (main.paint.measureText(it) > availPx) it.replace("か", "か\n") else it
+                }
+            }
+            val beside = noteView != null &&
                 (main.paint.measureText(answer) + noteView.paint.measureText(note) + dp(8) <= availPx)
             orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1659,6 +1667,9 @@ class MainActivity : Activity() {
     private val COMPACT_HEADLINE_SCALE = 0.75f
     private val COMPACT_MAX_FONT_SCALE = 1.5f
 
+    // At double size a portrait can leave less than one line for the outfit.
+    private fun answersBeforePortrait() = fontScale() >= 1.8f && resources.configuration.screenHeightDp < 620
+
     /**
      * Breaks one sentence into two lines at a phrase boundary: the
      * split that best balances the two halves' measured widths,
@@ -1806,6 +1817,20 @@ class MainActivity : Activity() {
             }
             options.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (chosen) 2f else 1f))
         }
+        // A short city name and both dates may fit even at double size. Measure
+        // the actual tap targets before spending a whole row on the city.
+        if (stacked && !afterMidnight && answersBeforePortrait()) {
+            val dates = List(options.childCount) { options.getChildAt(it) }
+            val widthNeeded = (dates + cityButton).sumOf {
+                it.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+                it.measuredWidth
+            } + options.paddingLeft + options.paddingRight + dp(8)
+            if (widthNeeded <= resources.displayMetrics.widthPixels - dp(40)) {
+                bar.orientation = LinearLayout.HORIZONTAL
+                cityButton.layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                dates.forEach { it.layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT }
+            }
+        }
         if (bar.orientation == LinearLayout.HORIZONTAL) {
             bar.addView(options, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = dp(8)
@@ -1945,6 +1970,9 @@ class MainActivity : Activity() {
             setOnClickListener { pickOutingHours(returnTo = 0) }
         }
         if (!vertical) col.addView(centered("$scope ▾", 14f, sub).apply {
+            if (paint.measureText(text.toString()) > resources.displayMetrics.widthPixels - dp(36)) {
+                text = if (advice.remainingTrip) "今から${advice.returnHourLabel}まで ▾" else "${hours.label} ▾"
+            }
             minHeight = dp(48)
             setPadding(0, dp(6), 0, 0)
             tighten.add { topPadding(0) }
@@ -1977,19 +2005,23 @@ class MainActivity : Activity() {
             append("、人物と着せ替えを見る")
         }
         val padRatio = PersonFigure.padTopRatio(personSpec)
-        if (weatherPerson != null) {
+        val portrait = weatherPerson?.let {
             val group = skyView.skyState?.group
-            val portrait = CalendarPortrait(
+            CalendarPortrait(
                 this, person, skyView,
                 if (vertical) VerticalCaption(this, headline.big, 36f, ink, true) else null,
                 if (vertical) VerticalCaption(this, "$scope▾", 13f, sub, false).apply { opensHours() } else null,
                 group?.let(Himekuri::seal), ink
             )
-            col.addView(portrait)
         }
+        if (portrait != null && !answersBeforePortrait()) col.addView(portrait)
 
+        // On a short screen with large type the full outfit can serve as the heading.
+        // Keep a distinct headline whenever it conveys another decision or warning.
+        val clothingLeads = fontScale() >= COMPACT_MAX_FONT_SCALE && config.screenHeightDp < 620 &&
+            clothing != null && headline.big == clothingHeadline(clothing.rank)
         val headlineFit = fitHeadline(headline.big, HEADLINE_SIZE_MAX_SP, HEADLINE_SIZE_MIN_SP)
-        if (!vertical) col.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
+        if (!vertical && !clothingLeads) col.addView(centered(headlineFit.text, headlineFit.sizeSp, ink).apply {
             tag = "home-headline"
             useMincho()
             setPadding(0, dp(8), 0, 0)
@@ -2012,7 +2044,7 @@ class MainActivity : Activity() {
             })
         }
         val reassurance = "帰りまでこの服で大丈夫".takeIf { advice.settled && pres.note.isEmpty() }
-        listOfNotNull(advice.weatherNote, gapNoteText, reassurance).forEach { note ->
+        listOfNotNull(advice.weatherNote, gapNoteText).forEach { note ->
             headlineGroup.addView(centered(note, 16f, accent).apply {
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, dp(4), 0, 0)
@@ -2087,7 +2119,9 @@ class MainActivity : Activity() {
             "clothing", clothing?.let { clothingIcon(it.rank) } ?: IconKind.CHART, "服装",
             clothingTitle ?: "服装は予報が不足",
             if (advice.clothingPartial) "服装は一部の予報からの目安" else "", quiet = false
-        ))
+        ).apply {
+            if (clothingLeads && android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        })
         addAnswer(answerRow(
             "umbrella",
             if (showParasol) IconKind.UMBRELLA_OPEN else umb?.let { umbrellaIcon(it.level) } ?: IconKind.CHART,
@@ -2108,10 +2142,15 @@ class MainActivity : Activity() {
         ).apply { topMargin = dp(10) }
         col.addView(answers, answersLp)
         if (answersFirst) col.addView(headlineGroup)
+        if (portrait != null && answersBeforePortrait()) col.addView(portrait)
         tighten.add {
             answers.setPadding(dp(4), dp(2), dp(4), dp(2))
             answersLp.topMargin = dp(4)
         }
+        if (reassurance != null) col.addView(centered(reassurance, 15f, sub).apply {
+            setPadding(0, dp(6), 0, 0)
+            tighten.add { topPadding(0) }
+        })
         advice.returnContrast?.let {
             val line = smallLine(IconKind.MOON, "帰宅時", it, ink)
             line.setPadding(0, dp(8), 0, 0)
@@ -2150,12 +2189,12 @@ class MainActivity : Activity() {
                 HOME_PERSON_DP, ((config.screenWidthDp - if (vertical) 134 else 36) / 0.66f).toInt()
             ),
             padRatio,
-            // 特大の文字（1.5倍以上）は詰めても入りきらないので、
-            // 利用者が選んだ大きさのままスクロールで見せる。
-            if (fontScale() < COMPACT_MAX_FONT_SCALE) {
-                listOf(tighten, shrinkHeadlines, dropIcons)
-            } else {
-                emptyList()
+            // With enlarged text keep the font size and all tap targets. In the
+            // compact outfit layout reclaim only the non-interactive spacing.
+            when {
+                fontScale() < COMPACT_MAX_FONT_SCALE -> listOf(tighten, shrinkHeadlines, dropIcons)
+                clothingLeads -> listOf(tighten)
+                else -> emptyList()
             },
             supplement = hitokoto.root
         )
@@ -3741,13 +3780,17 @@ class MainActivity : Activity() {
         updateBackCallback()
         (tabBar.parent as View).visibility = if (selected == null) View.GONE else View.VISIBLE
         val col = column()
-        col.addView(TextView(this).apply {
-            text = "近くの地点を選ぶ"
+        val heading = TextView(this).apply {
+            text = "予報地点を選ぶ"
             textSize = 26f
             setTextColor(ink)
             useMincho()
+            if (paint.measureText(text.toString()) > resources.displayMetrics.widthPixels - dp(40)) {
+                text = "予報地点を\n選ぶ"
+            }
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-        })
+        }
+        col.addView(heading)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val clear = TextView(this).apply {
             tag = "area-clear"
@@ -3762,7 +3805,7 @@ class MainActivity : Activity() {
         }
         val search = android.widget.EditText(this).apply {
             tag = "area-search"
-            hint = "市名・都道府県で検索"
+            hint = if (fontScale() >= 1.5f) "都道府県・地点名" else "都道府県・代表地点で検索"
             textSize = 16f
             setTextColor(ink)
             setHintTextColor(sub)
@@ -3798,22 +3841,67 @@ class MainActivity : Activity() {
         // The field takes focus only when tapped, so the keyboard never covers the list on arrival.
         col.isFocusableInTouchMode = true
         content.removeAllViews()
-        content.addView(scrollOf(col).apply { tag = "area-picker" })
+        content.addView(scrollOf(col).apply {
+            tag = "area-picker"
+            // A smooth focus scroll towards the old position can outlive the
+            // keyboard resize and move the field entirely above the screen.
+            isSmoothScrollingEnabled = false
+            // adjustResize also works on Android 11 devices where the child does
+            // not receive IME insets. Compare the visible window, not list height:
+            // removing the tabs increases the list height and must not toggle it back.
+            val visible = android.graphics.Rect()
+            fun keyboardOpen(): Boolean {
+                getWindowVisibleDisplayFrame(visible)
+                val typing = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+                } else false
+                return typing || (visible.height() > 0 &&
+                    resources.displayMetrics.heightPixels - visible.height() > dp(100))
+            }
+            // Keep the same stations in view when the title comes back. The
+            // platform may scroll to the cursor before the resize is delivered.
+            var listOffset = -1
+            setOnScrollChangeListener { _, _, y, _, _ ->
+                if (heading.visibility == View.GONE && keyboardOpen()) listOffset = y - list.top
+            }
+            list.addOnLayoutChangeListener { _, _, top, _, _, _, oldTop, _, _ ->
+                if (heading.visibility == View.VISIBLE && top > oldTop && listOffset >= 0) {
+                    scrollTo(0, top + listOffset)
+                    listOffset = -1
+                }
+            }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (subScreen != SubScreen.AREA) return@addOnLayoutChangeListener
+                val compact = keyboardOpen()
+                // The system may already have scrolled to the old field position.
+                // Reset only on opening the keyboard, never while browsing results.
+                if (compact && heading.visibility == View.VISIBLE) {
+                    listOffset = -1
+                    post { scrollTo(0, 0) }
+                } else if (!compact && listOffset >= 0 && search.hasFocus()) {
+                    col.requestFocus()
+                }
+                heading.visibility = if (compact) View.GONE else View.VISIBLE
+                col.setPadding(dp(20), if (compact) 0 else dp(24), dp(20), dp(24))
+                (tabBar.parent as View).visibility = if (compact || selected == null) View.GONE else View.VISIBLE
+            }
+        })
     }
 
     private fun fillAreas(list: LinearLayout, query: String, selected: String?) {
         list.removeAllViews()
-        val groups = Cities.grouped(query)
-        if (groups.isEmpty()) list.addView(TextView(this).apply {
-            text = "該当する地点がありません。近くの市や都道府県でお試しください"
+        val matches = Cities.grouped(query)
+        val groups = matches.ifEmpty { Cities.grouped() }
+        if (matches.isEmpty()) list.addView(TextView(this).apply {
+            text = "該当なし。全${Cities.list.size}地点を表示"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             textSize = 15f
             setTextColor(sub)
-            setPadding(0, dp(20), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         })
         val columns = if (fontScale() >= 1.3f) 2 else 3
         for ((region, cities) in groups) {
-            if (query.isBlank() || groups.size > 1) list.addView(TextView(this).apply {
+            if (region != "北海道" && (query.isBlank() || groups.size > 1)) list.addView(TextView(this).apply {
                 text = region
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
@@ -3822,10 +3910,11 @@ class MainActivity : Activity() {
                 if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             })
             for (rowCities in cities.chunked(columns)) {
-                val row = LinearLayout(this)
+                // Align the boxes, not the first baselines of one- and two-line labels.
+                val row = LinearLayout(this).apply { isBaselineAligned = false }
                 for (i in 0 until columns) {
                     val cell = rowCities.getOrNull(i)?.let { areaChip(it, it.name == selected) } ?: View(this)
-                    row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                         if (i > 0) leftMargin = dp(8)
                     })
                 }
@@ -3837,7 +3926,13 @@ class MainActivity : Activity() {
     }
 
     private fun areaChip(area: City, selected: Boolean) = TextView(this).apply {
-        text = area.name
+        val pref = area.prefecture
+        // Show the prefecture when the city alone would require local knowledge.
+        text = if (pref.dropLast(1) == area.name || area.name == "さいたま") area.name else {
+            android.text.SpannableString("$pref\n${area.name}").apply {
+                setSpan(android.text.style.RelativeSizeSpan(0.8f), 0, pref.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         textSize = 16f
         gravity = Gravity.CENTER
         contentDescription = "${area.name}、${area.prefecture}"
