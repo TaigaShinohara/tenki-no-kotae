@@ -153,7 +153,10 @@ object Cities {
             normalized.forEach { append(if (it in 'ァ'..'ヶ') it - 0x60 else it) }
         }
         val hits = if (q.isEmpty()) list else list.filter { city ->
-            city.name.contains(q) || city.region.contains(q) || aliases.getValue(city).any { it.startsWith(q) }
+            // A pasted address can narrow the list to its prefecture. The picker still
+            // shows the actual forecast city and waits for an explicit selection.
+            city.name.contains(q) || city.region.contains(q) || q.startsWith(city.prefecture) ||
+                aliases.getValue(city).any { it.startsWith(q) }
         }
         return regions.mapNotNull { region ->
             val cities = hits.filter { it.region == region }.sortedBy {

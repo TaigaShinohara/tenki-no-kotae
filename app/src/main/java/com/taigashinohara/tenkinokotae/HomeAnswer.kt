@@ -42,25 +42,9 @@ private val clothingByRank = listOf(
     "コートを着て", "冬コートを着て", "ダウンを着て"
 )
 
-/**
- * 服装の答え。前日の同じ時間の服装（[previousRank]）と比べられる日は「昨日と同じ服で」のように、
- * 昨日の自分を物差しにする。体感の差と服の差が食い違う日は、比べずに今日の服を言う。
- */
-fun clothingHeadline(rank: Int?, previousRank: Int?, diffLevel: Int?, base: String): String {
-    if (rank == null) return "服装は予報不足"
-    val today = clothingByRank[rank.coerceIn(0, 6)]
-    // 日付をまたいだ帰り道では、一昨日の服は物差しにならない。
-    if (previousRank == null || diffLevel == null || base !in setOf("昨日", "今日")) return today
-    val change = rank - previousRank
-    return when {
-        change == 0 && diffLevel in -1..1 -> "${base}と同じ服で"
-        change > 0 && diffLevel <= -2 -> if (rank >= 4) "しっかり厚着で" else today
-        change > 0 && diffLevel == -1 -> "${base}より厚着で"
-        change < 0 && diffLevel >= 2 -> if (rank <= 2) "ぐっと薄着で" else today
-        change < 0 && diffLevel == 1 -> "${base}より薄着で"
-        else -> today
-    }
-}
+/** 初めて開く人も昨日の服を思い出さずに選べる。体感の前日差は補足に残す。 */
+internal fun clothingHeadline(rank: Int?): String =
+    rank?.let { clothingByRank.getOrNull(it) } ?: "服装は予報不足"
 
 /** 比べる相手の呼び名。 */
 internal fun comparisonBase(date: LocalDate, today: LocalDate): String = when {
@@ -77,7 +61,7 @@ internal fun OutingAdvice.headline(
     return homeHeadline(
         pressure, windy, umbrella?.level, diff, feelWord, dayWord,
         parasol = person?.held == PersonHeld.PARASOL,
-        clothing = clothingHeadline(clothing?.rank, previousClothing?.rank, diff?.level, base),
+        clothing = clothingHeadline(clothing?.rank),
         snow = snow
     )
 }

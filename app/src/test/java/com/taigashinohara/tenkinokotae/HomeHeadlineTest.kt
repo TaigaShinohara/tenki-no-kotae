@@ -22,7 +22,7 @@ class HomeHeadlineTest {
         feel: String = "寒い",
         dayWord: String = "今日",
         parasol: Boolean = false,
-        clothing: String = "昨日と同じ服で",
+        clothing: String = "コートを着て",
         snow: Boolean = false
     ) = homeHeadline(pressure, windy, umbrella, diff, feel, dayWord, parasol, clothing, snow)
 
@@ -35,9 +35,9 @@ class HomeHeadlineTest {
         assertEquals("予定は軽めに", pick(low.copy(level = 2), true, folding, colder, parasol = true).big)
         assertEquals("風を防ぐ服で", pick(windy = true, umbrella = folding, diff = colder, parasol = true).big)
         assertEquals("折りたたみ傘を", pick(umbrella = folding, diff = colder, parasol = true).big)
-        assertEquals("しっかり厚着で", pick(diff = colder, parasol = true, clothing = "しっかり厚着で").big)
+        assertEquals("冬コートを着て", pick(diff = colder, parasol = true, clothing = "冬コートを着て").big)
         assertEquals("日傘を持って", pick(diff = slightlyWarmer, parasol = true).big)
-        assertEquals("昨日と同じ服で", pick().big)
+        assertEquals("コートを着て", pick().big)
     }
 
     @Test fun theLineBelowIsAlwaysAWholePhrase() {
@@ -51,26 +51,18 @@ class HomeHeadlineTest {
         assertEquals("風が強い・昨日とほぼ同じ体感", pick(windy = true).sub)
     }
 
-    @Test fun clothesAreMeasuredAgainstYesterday() {
-        assertEquals("昨日と同じ服で", clothingHeadline(4, 4, 0, "昨日"))
-        assertEquals("今日と同じ服で", clothingHeadline(4, 4, 1, "今日"))
-        assertEquals("昨日より厚着で", clothingHeadline(4, 3, -1, "昨日"))
-        assertEquals("しっかり厚着で", clothingHeadline(5, 3, -2, "昨日"))
-        assertEquals("昨日より薄着で", clothingHeadline(3, 4, 1, "昨日"))
-        assertEquals("ぐっと薄着で", clothingHeadline(1, 4, 3, "昨日"))
+    @Test fun everyOutfitNamesSomethingYouCanWearWithoutRecallingYesterday() {
+        val choices = listOf("半袖一枚で", "薄手のシャツで", "長袖に羽織りを", "軽い上着を着て",
+            "コートを着て", "冬コートを着て", "ダウンを着て")
+        assertEquals(choices, (0..6).map(::clothingHeadline))
+        assertEquals("服装は予報不足", clothingHeadline(null))
     }
 
-    @Test fun clothesAreNamedWhenTheComparisonWouldMislead() {
-        // The list shows a coat; "same as yesterday" would contradict it.
-        assertEquals("コートを着て", clothingHeadline(4, 3, 0, "昨日"))
-        // A windy day dresses warmer although it feels milder.
-        assertEquals("コートを着て", clothingHeadline(4, 3, 1, "昨日"))
-        // Already the warmest or the lightest outfit.
-        assertEquals("ダウンを着て", clothingHeadline(6, 6, -2, "昨日"))
-        assertEquals("半袖一枚で", clothingHeadline(0, 0, 2, "昨日"))
-        assertEquals("コートを着て", clothingHeadline(4, null, null, "昨日"))
-        assertEquals("コートを着て", clothingHeadline(4, 4, 0, "一昨日"))
-        assertEquals("服装は予報不足", clothingHeadline(null, 4, 0, "昨日"))
+    @Test fun yesterdayChangesTheReasonButNotTodaysOutfit() {
+        for (diff in listOf(null, same, slightlyWarmer, colder, muchWarmer)) {
+            assertEquals("コートを着て", pick(diff = diff, clothing = clothingHeadline(4)).big)
+            assertEquals("服装は予報不足", pick(diff = diff, clothing = clothingHeadline(null)).big)
+        }
     }
 
     @Test fun everyClothingAnswerFitsTheUprightTitleAndItsFont() {
@@ -79,11 +71,7 @@ class HomeHeadlineTest {
         val file = listOf("", "app/").map { java.io.File(it + "src/main/res/font/noto_serif_jp_bold.ttf") }.first { it.isFile }
         val font = awt.getMethod("createFont", Int::class.java, java.io.File::class.java).invoke(null, 0, file)
         val firstMissing = awt.getMethod("canDisplayUpTo", String::class.java)
-        val answers = (0..6).flatMap { rank ->
-            (listOf(null) + (0..6)).flatMap { before ->
-                (-3..3).flatMap { diff -> listOf("昨日", "今日").map { clothingHeadline(rank, before, diff, it) } }
-            }
-        } + clothingHeadline(null, null, null, "昨日") + listOf(
+        val answers = (0..6).map(::clothingHeadline) + clothingHeadline(null) + listOf(
             pick(umbrella = Rules.UmbrellaLevel.NEED), pick(umbrella = Rules.UmbrellaLevel.NEED, snow = true),
             pick(umbrella = Rules.UmbrellaLevel.FOLDING), pick(low), pick(low.copy(level = 2)),
             pick(windy = true), pick(parasol = true)
