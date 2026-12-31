@@ -77,24 +77,25 @@ private fun hourLabel(offset: Int, reference: Int = 0) =
 
 private fun Map<Int, HourEntry>.umbrellaFor(offsets: IntRange, currentOffset: Int?): Rules.Umbrella? {
     val samples = offsets.mapNotNull { this[it] }
-    val answer = Rules.umbrella(samples)
+    val answer = Rules.umbrella(samples, offsets.count())
     if (answer.level == Rules.UmbrellaLevel.NONE) {
         if (samples.count { it.precip.isFinite() } != offsets.count()) return null
         if (currentOffset == null) return answer
         return answer.copy(note = "今から${hourLabel(offsets.last, currentOffset)}まで雨の心配は小さめ")
     }
-    return answer.copy(note = wetTiming(offsets, currentOffset, unsure = answer.level == Rules.UmbrellaLevel.FOLDING))
+    return answer.copy(note = wetTiming(offsets, currentOffset, answer))
 }
 
 /** いつ降り、いつやむか。「17時ごろから雨」「10時ごろまで雨」「14〜15時ごろ雨かも」。 */
-private fun Map<Int, HourEntry>.wetTiming(offsets: IntRange, currentOffset: Int?, unsure: Boolean): String {
+private fun Map<Int, HourEntry>.wetTiming(offsets: IntRange, currentOffset: Int?, answer: Rules.Umbrella): String {
     val wet = offsets.filter { this[it]?.isWet() == true }
     if (wet.isEmpty()) return ""
     val word = when {
         wet.all { getValue(it).isSnow() } -> "雪"
         wet.any { getValue(it).isSnow() } -> "雨か雪"
+        answer.lightRain -> "小雨"
         else -> "雨"
-    } + if (unsure) "かも" else ""
+    } + if (answer.level == Rules.UmbrellaLevel.FOLDING) "かも" else ""
     val first = wet.first()
     val last = wet.last()
     fun label(offset: Int) = hourLabel(offset, currentOffset ?: 0)
@@ -210,7 +211,7 @@ fun outingAdvice(
             when {
                 late == null -> "${returnHour}の帰宅ごろは雨の予報が不足しています"
                 late.level == umbrella?.level -> null
-                late.level == Rules.UmbrellaLevel.NONE -> "${returnHour}の帰宅ごろは雨の心配は小さめ"
+                late.level == Rules.UmbrellaLevel.NONE -> "${returnHour}の帰りは雨の心配少なめ"
                 else -> "${returnHour}の帰宅ごろは${late.title}"
             }
         }

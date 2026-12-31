@@ -112,7 +112,7 @@ class MainActivityNavigationTest {
     fun settings_personTest_andBack() {
         val activity = launch()
         clickTab(activity, "設定")
-        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "服を選ぶ"))
+        assertNotNull(ScreenshotSupport.findByText(activity.window.decorView, "人物の着せ替え"))
         // 利用者向けの入口は無い。版表示の長押しだけが隠し入口。
         assertNull(ScreenshotSupport.findByText(activity.window.decorView, "見た目テストを開く"))
         assertNull(ScreenshotSupport.findByContentDescription(activity.window.decorView, "開発者向け"))

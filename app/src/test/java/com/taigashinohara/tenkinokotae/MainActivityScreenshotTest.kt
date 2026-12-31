@@ -138,17 +138,12 @@ class MainActivityScreenshotTest {
         assertNotNull(decor.findViewWithTag<android.view.View>("answer/umbrella"))
         org.junit.Assert.assertFalse(ScreenshotSupport.textViews(decor).any { it.text.startsWith("今夜") })
         captureWith(activity, "home_night.png", night = true)
-        // The toggle pins today for this display session: the label
-        // and the toggle both go away, the 帰り line returns.
-        ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!
-            .performClick()
+        // Both dates stay visible, with only today's target selected.
+        assertTrue(label!!.isSelected)
+        ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        org.junit.Assert.assertNull(
-            "after the toggle, the tomorrow label should be gone",
-            ScreenshotSupport.textViews(decor).firstOrNull {
-                it.text?.toString()?.startsWith("明日 ") == true
-            }
-        )
+        assertTrue(ScreenshotSupport.findByContentDescription(decor, "今日の天気を見る")!!.isSelected)
+        org.junit.Assert.assertFalse(ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る")!!.isSelected)
         assertNotNull(
             "after the toggle, the evening line should be back",
             ScreenshotSupport.textViews(decor).firstOrNull {

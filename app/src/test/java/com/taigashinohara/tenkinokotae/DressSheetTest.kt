@@ -72,7 +72,7 @@ class DressSheetTest {
             File(dir, file).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         write("home_$name.png", ScreenshotSupport.drawToBitmap(decor))
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
-        ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
+        decor.findViewWithTag<android.view.View>("dress-up").performClick()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val shown = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().window!!.decorView
         write("dialog_$name.png", ScreenshotSupport.drawToBitmap(shown))
@@ -80,7 +80,7 @@ class DressSheetTest {
         check(scroll.height > 0)
         if (night) {
             check(ScreenshotSupport.findByText(shown, "着せ替え")!!.currentTextColor == Himekuri.PAPER)
-            val preview = ScreenshotSupport.findByContentDescription(shown, "ホームの今日の人のプレビュー")!!
+            val preview = ScreenshotSupport.findByContentDescription(shown, "着せ替えのプレビュー")!!
             check((preview.parent as android.view.View).width == scroll.width)
         }
         scroll.scrollTo(0, 100000)

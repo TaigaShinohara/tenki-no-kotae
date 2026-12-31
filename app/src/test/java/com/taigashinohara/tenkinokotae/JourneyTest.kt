@@ -78,6 +78,67 @@ class JourneyTest {
         File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun selectingTomorrowKeepsTheSameTargetsAndOpensAtDeparture() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        val body = JSONObject(ScreenshotSupport.sunnyCacheJson())
+        val hourly = body.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        val day = ScreenshotSupport.today().plusDays(1)
+        val index = (0 until times.length()).first { times.getString(it) == "${day}T08:00" }
+        for (i in index..index + 1) {
+            hourly.getJSONArray("weather_code").put(i, 51)
+            hourly.getJSONArray("precipitation").put(i, 0.1)
+            hourly.getJSONArray("precipitation_probability").put(i, (i - index) * 2)
+        }
+        ScreenshotSupport.seedCache(app, body.toString())
+        launch()
+        fun bounds(label: String) = android.graphics.Rect().also {
+            assertTrue(ScreenshotSupport.findByContentDescription(decor, label)!!.getGlobalVisibleRect(it))
+        }
+        val today = bounds("今日の天気を見る")
+        val tomorrow = bounds("明日の天気を見る")
+        tab("明日の天気を見る")
+        assertEquals(today, bounds("今日の天気を見る"))
+        assertEquals(tomorrow, bounds("明日の天気を見る"))
+        assertTrue(view("answer/umbrella").contentDescription.contains("折りたたみ傘、8〜9時ごろ小雨かも"))
+        assertTrue(view("answer/umbrella").getGlobalVisibleRect(android.graphics.Rect()))
+        capture("tomorrow_rain")
+        tab("予報")
+        capture("tomorrow_departure")
+        val strip = view("hourly-strip") as android.widget.HorizontalScrollView
+        assertTrue(strip.canScrollHorizontally(-1) && strip.canScrollHorizontally(1))
+        val cells = strip.getChildAt(0) as android.view.ViewGroup
+        val visible = android.graphics.Rect()
+        for (h in 7..9) {
+            val cell = cells.getChildAt(h)
+            assertTrue(cell.getLocalVisibleRect(visible))
+            assertEquals(cell.width, visible.width())
+            if (h > 7) {
+                assertTrue(cell.contentDescription.contains("降水量0.1ミリ"))
+                assertNotNull(ScreenshotSupport.findByText(cell, "0.1mm"))
+            }
+        }
+        strip.scrollTo(0, 0)
+        assertTrue(cells.getChildAt(0).getLocalVisibleRect(visible))
+        tab("今日の天気を見る")
+        assertEquals(0, view("hourly-strip").scrollX)
+    }
+
+    @Test fun pressureChoicesFitAndAnnounceWhichSettingChanges() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        ScreenshotSupport.seedSunnyCache(app)
+        launch()
+        tab("設定")
+        for ((index, label) in listOf("少なめ", "ふつう", "多め").withIndex()) {
+            val choice = view("気圧の注意/$label") as TextView
+            assertEquals(1, choice.lineCount)
+            tab("気圧の注意、$label")
+            assertTrue(view("気圧の注意/$label").isSelected)
+            assertEquals(index, prefs.getInt("sens", -1))
+        }
+        assertNotNull(text("多めなら小さな低下も表示"))
+    }
+
     @Test fun loadingFailureRetryAndReuse() {
         val calls = AtomicInteger()
         MainActivity.fetchForecast = { _, _, _, _ ->
@@ -251,9 +312,9 @@ class JourneyTest {
         assertTrue(bottom(umbrella) <= bottom(view("home-scroll")))
         assertTrue(bottom(view("answer/sunscreen")) <= bottom(view("home-scroll")))
         val city = ScreenshotSupport.findByContentDescription(decor, "地点を変更、大阪") as TextView
-        val next = text("明日")!!
+        val next = ScreenshotSupport.findByContentDescription(decor, "明日の天気を見る") as TextView
         assertEquals(1, city.lineCount)
-        assertEquals(1, next.lineCount)
+        assertEquals(2, next.lineCount)
         assertTrue(bottom(city) > bottom(next) - next.height)
     }
 

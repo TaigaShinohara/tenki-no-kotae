@@ -232,11 +232,11 @@ class OnDeviceAiBackend(
 
     /** A generated sentence already cached for these facts, if any (no client contact). */
     fun cachedComment(facts: DayFacts): String? =
-        store.get(KEY_COMMENT_PREFIX + facts.cacheKey())?.takeUnless { contradictsFeel(it, facts, wholeDay = true) }
+        store.get(KEY_COMMENT_PREFIX + facts.cacheKey())?.let { HitokotoValidator.clean(it, facts) }
 
     /** A generated explanation already cached for these facts, if any (no client contact). */
     fun cachedExplanation(facts: DayDetailFacts): String? =
-        store.get(KEY_EXPLAIN_PREFIX + facts.cacheKey())?.takeUnless { contradictsFeel(it, facts.base, wholeDay = false) }
+        store.get(KEY_EXPLAIN_PREFIX + facts.cacheKey())?.let { ExplainValidator.clean(it, facts) }
 
     /**
      * Home's one line. Generates at most once per facts (the result

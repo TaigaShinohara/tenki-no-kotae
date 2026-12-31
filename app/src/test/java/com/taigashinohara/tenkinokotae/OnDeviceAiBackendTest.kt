@@ -247,11 +247,7 @@ class OnDeviceAiBackendTest {
     private val detailFacts = DayDetailFacts(
         base = facts,
         clothingWord = "長袖シャツ ＋ 薄手カーディガン（長袖＋羽織りで）",
-        umbrellaWord = null,
-        sunscreenWord = null,
-        rainTimeline = "雨の時間帯はない（雨の予報はない）",
         feelTimeline = "朝は約9℃、昼は約14℃、夜は約10℃の体感",
-        pressureDetail = "状態は「安定」。6時間で大きな変化はない",
         diffDetail = null
     )
 
@@ -259,8 +255,7 @@ class OnDeviceAiBackendTest {
     private val validExplanation =
         "朝の空気はひんやりしていても、日が昇るにつれて体感は穏やかに持ち上がります。" +
             "昼間は日差しが届いて、朝の服装のままでも寒さは和らぎます。" +
-            "夕方からは空気が少しずつゆるむので、帰り道は朝ほど身構えなくて大丈夫です。" +
-            "気圧は落ち着いた動きで、体調への負担は小さめかもしれません。"
+            "夕方からは空気が少しずつゆるむので、帰り道は朝ほど身構えなくて大丈夫です。"
 
     @Test
     fun generateExplanation_available_generatesAndCaches() = runBlocking {

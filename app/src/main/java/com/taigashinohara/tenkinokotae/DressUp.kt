@@ -118,7 +118,7 @@ internal fun showDressUp(context: Context, weather: PersonSpec, sky: Int, dark: 
     })
 
     val preview = PersonView(context, selection.wear(weather))
-    preview.contentDescription = "ホームの今日の人のプレビュー"
+    preview.contentDescription = "着せ替えのプレビュー"
     // Leave room for the choices on a short screen.
     val screenDp = context.resources.displayMetrics.run { heightPixels / density }
     val personH = (screenDp * 0.22f).roundToInt().coerceIn(120, 170)

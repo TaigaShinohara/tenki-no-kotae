@@ -1263,13 +1263,13 @@ class MainActivity : Activity() {
         val homeY = content.findViewWithTag<ScrollView>("home-scroll")?.scrollY ?: 0
         if (currentTab == 1) detailScrollY = if (keepPosition) detailScrollView?.scrollY ?: 0 else 0
         val horizontal = listOf("hourly-strip", "hourly-table").associateWith {
-            content.findViewWithTag<View>(it)?.scrollX ?: 0
+            content.findViewWithTag<View>(it)?.scrollX
         }
         showScreen(currentTab)
         if (keepPosition) {
             content.findViewWithTag<View>("home-scroll")?.takeIf { homeY > 0 }?.let { it.post { it.scrollTo(0, homeY) } }
             horizontal.forEach { (tag, x) ->
-                if (x > 0) content.findViewWithTag<View>(tag)?.let { it.post { it.scrollTo(x, 0) } }
+                if (x != null) content.findViewWithTag<View>(tag)?.let { it.post { it.scrollTo(x, 0) } }
             }
         }
     }
@@ -1540,14 +1540,7 @@ class MainActivity : Activity() {
         return ExplainCard(card, body)
     }
 
-    /**
-     * The explanation's facts for the Detail screen's day: Home's
-     * facts for the same day, widened with what Detail holds — the
-     * answers themselves, the rain's hours, the feel's drift, the
-     * pressure's measured drop (AiExplain.kt). Every value is
-     * measured; a piece the data cannot support stays null and the
-     * prompt simply never mentions it.
-     */
+    // Use only the same remaining outing that determined the clothes on Home.
     private fun detailFacts(
         date: LocalDate, day: DayForecast, advice: OutingAdvice, pres: Rules.PressureAdvice
     ): DayDetailFacts {
@@ -1586,27 +1579,10 @@ class MainActivity : Activity() {
                 else -> "${baseWord}の同じ時間帯より体感が平均で約${r}℃低い"
             }
         }
-        val pressureDetail = buildString {
-            append("状態は「${pres.state}」")
-            if (pres.dropMeasured) {
-                append("。6時間で最大${fmt(pres.maxDrop6h)}hPaの低下")
-                if (pres.timingNote.isNotEmpty()) append("（${pres.timingNote}）")
-                if (pres.maxRise6h >= 3.0) append("。6時間の上昇は最大${fmt(pres.maxRise6h)}hPa")
-            } else {
-                append("。6時間の変化は未測定")
-            }
-            if (pres.minPressure.isFinite()) {
-                append("。最低気圧は約${pres.minPressure.roundToInt()}hPa")
-            }
-        }
         return DayDetailFacts(
             base = base,
             clothingWord = advice.clothing?.let { "${it.title}（${it.lead}）" },
-            umbrellaWord = advice.umbrella?.let { "${it.title}（${it.note}）" },
-            sunscreenWord = advice.sunscreen?.title,
-            rainTimeline = DetailTimelines.rainTimeline(day.hours),
-            feelTimeline = DetailTimelines.feelTimeline(day.hours),
-            pressureDetail = pressureDetail,
+            feelTimeline = DetailTimelines.feelTimeline(advice.decisionEntries),
             diffDetail = diffDetail
         )
     }
@@ -1759,7 +1735,17 @@ class MainActivity : Activity() {
         val today = todayTokyo()
         val afterMidnight = days.active < today
         val hours = prefs.outingHours()
-        for (date in listOf(days.active, days.next)) {
+        // Measure both dates in bold. Switching days must never move the tap boundary.
+        val dates = listOf(days.active, days.next)
+        cityButton.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val inlineWidth = resources.displayMetrics.widthPixels - dp(54) - cityButton.measuredWidth
+        val datePaint = boldPaint(14f)
+        fun calendar(date: LocalDate) = Rules.dateLabel(date.toString()).replace('（', '(').replace('）', ')')
+        val twoLines = largeType || dates.any {
+            datePaint.measureText("${dayWord(it)} ${calendar(it)}") + dp(8) > inlineWidth / 2
+        }
+        val shortDate = dates.any { datePaint.measureText(calendar(it)) + dp(8) > inlineWidth / 2 }
+        for (date in dates) {
             val chosen = date == days.selected
             val enabled = if (date == days.active) days.activeAvailable else days.nextAvailable
             val word = when {
@@ -1773,21 +1759,24 @@ class MainActivity : Activity() {
             } else "$word ${Rules.dateLabel(date.toString())}"
             val button = TextView(this).apply {
                 text = when {
-                    chosen && !afterMidnight && largeType -> "$word\n${date.monthValue}/${date.dayOfMonth}"
-                    chosen -> dateLabel
-                    afterMidnight && date == days.next && largeType -> "次の\n外出"
-                    else -> word
+                    afterMidnight -> "$word\n${if (date == days.active) "${hours.end}時帰宅" else "${hours.start}時出発"}"
+                    shortDate -> "$word\n${date.monthValue}/${date.dayOfMonth}"
+                    twoLines -> "$word\n${calendar(date)}"
+                    else -> "$word ${calendar(date)}"
                 }
                 textSize = 14f
                 setTextColor(if (chosen) ink else sub)
                 setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
                 alpha = if (enabled) 1f else 0.45f
                 gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48)
-                val edge = dp(if (largeType) 2 else 8)
+                val edge = dp(2)
                 setPadding(edge, 0, edge, 0)
                 background = ghostBg(4)
                 if (chosen) foreground = rule(vermilion, bottom = true, weight = 3)
                 contentDescription = if (afterMidnight) "${dateLabel.replace('\n', ' ')}の天気を見る" else "${word}の天気を見る"
+                if (!afterMidnight && android.os.Build.VERSION.SDK_INT >= 30) {
+                    stateDescription = Rules.dateLabel(date.toString())
+                }
                 tag = "forecast-day/$date"
                 isSelected = chosen; isFocusable = true
                 isEnabled = enabled
@@ -1815,20 +1804,19 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            options.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (chosen) 2f else 1f))
+            options.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         // A short city name and both dates may fit even at double size. Measure
         // the actual tap targets before spending a whole row on the city.
         if (stacked && !afterMidnight && answersBeforePortrait()) {
-            val dates = List(options.childCount) { options.getChildAt(it) }
-            val widthNeeded = (dates + cityButton).sumOf {
+            val buttons = List(options.childCount) { options.getChildAt(it) }
+            val widthNeeded = 2 * buttons.maxOf {
                 it.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
                 it.measuredWidth
-            } + options.paddingLeft + options.paddingRight + dp(8)
+            } + cityButton.measuredWidth + options.paddingLeft + options.paddingRight + dp(8)
             if (widthNeeded <= resources.displayMetrics.widthPixels - dp(40)) {
                 bar.orientation = LinearLayout.HORIZONTAL
                 cityButton.layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                dates.forEach { it.layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT }
             }
         }
         if (bar.orientation == LinearLayout.HORIZONTAL) {
@@ -1983,7 +1971,7 @@ class MainActivity : Activity() {
         // Tapping the figure opens its introduction (v0.1.50).
         person.foreground = ghostBg(24)
         weatherPerson?.let { outfit ->
-            person.setOnClickListener { showPersonIntro(outfit, date) }
+            person.setOnClickListener { showPersonIntro(outfit, date, clothingTitle) }
         }
         person.contentDescription = buildString {
             append("${scope}の服装：").append(clothingTitle)
@@ -2030,7 +2018,11 @@ class MainActivity : Activity() {
             shrinkHeadlines.add { textSize = headlineFit.sizeSp * COMPACT_HEADLINE_SCALE }
         })
         val headlineGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val answersFirst = fontScale() >= COMPACT_MAX_FONT_SCALE && config.screenHeightDp < 800
+        // A pressure-led headline needs its reason alongside it. On rainy days keep
+        // the timing directly below the portrait, ahead of secondary pressure context.
+        val pressureLeads = pres.note.isNotEmpty() && umb?.level != Rules.UmbrellaLevel.NEED
+        val answersFirst = (fontScale() >= COMPACT_MAX_FONT_SCALE && config.screenHeightDp < 800) ||
+            (!pressureLeads && advice.weatherNote == null && gapNoteText == null)
         headlineGroup.addView(centered(headline.sub, 15f, sub).apply {
             tag = "home-subline"
             setPadding(0, dp(2), 0, 0)
@@ -2214,10 +2206,10 @@ class MainActivity : Activity() {
     /**
      * 「今日の人」の紹介 (v0.1.50): Home で人物をタップすると開く。
      * その日の姿のまま大きな全身像で迎え、要点だけを短い行で置く。
-     * 戻り方は見た目テストと同じ作法（下部のボタンで前の画面へ）。
+     * 戻る操作と常設のホームタブから元の日付へ戻れる。
      * 空はホームのものをそのまま引き継ぐ。
      */
-    private fun showPersonIntro(weather: PersonSpec, date: LocalDate) {
+    private fun showPersonIntro(weather: PersonSpec, date: LocalDate, clothingTitle: String?) {
         val spec = DressUp.load(this).wear(weather)
         subScreen = SubScreen.PERSON_INTRO
         updateBackCallback()
@@ -2249,23 +2241,17 @@ class MainActivity : Activity() {
             )
         )
         col.addView(row)
-        col.addView(TextView(this).apply {
-            text = "天気に合わせて、服装や表情が変わります"
-            textSize = 15f
+        if (clothingTitle != null) col.addView(TextView(this).apply {
+            text = clothingTitle
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(sub)
             setPadding(0, dp(16), 0, dp(12))
         })
-        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "色と柄", tag = "dress-up") {
+        col.addView(settingsActionRow(IconKind.TEE, "人物の着せ替え", "色と柄", tag = "dress-up") {
             openDressUp(weather) { pv.spec = DressUp.load(this).wear(weather) }
         })
-        val back = primaryButton("ホームにもどる") { showScreen(0) }
-        val backLp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        backLp.topMargin = dp(28)
-        back.layoutParams = backLp
-        col.addView(back)
         content.removeAllViews()
         content.addView(scrollOf(col).apply { tag = "person-intro-scroll" })
     }
@@ -2480,30 +2466,47 @@ class MainActivity : Activity() {
      * numbers behind it are the same hours the folded table lists
      * in full.
      */
-    private fun hourlyStrip(entries: List<Pair<DayForecast, HourEntry>>, showNow: Boolean = true): View {
+    private fun hourlyStrip(entries: List<Pair<DayForecast, HourEntry>>, departure: Int?): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(12), 0, dp(8))
         }
         val now = nowTokyo()
         val today = now.toLocalDate().toString()
+        val firstDate = if (departure == null) today else now.toLocalDate().plusDays(1).toString()
         entries.forEachIndexed { i, (day, e) ->
-            val current = showNow && day.date == today && e.hour == now.hour
-            val tomorrow = showNow && day.date != today
-            val firstTomorrow = tomorrow && entries.getOrNull(i - 1)?.first?.date != day.date
-            row.addView(hourCell(day, e, current, tomorrow, firstTomorrow))
+            val current = departure == null && day.date == today && e.hour == now.hour
+            val prefix = when {
+                day.date == firstDate -> ""
+                departure != null -> "翌"
+                else -> "明日"
+            }
+            val dayStarts = prefix.isNotEmpty() && entries.getOrNull(i - 1)?.first?.date != day.date
+            row.addView(hourCell(day, e, current, prefix, dayStarts))
         }
         return android.widget.HorizontalScrollView(this).apply {
             tag = "hourly-strip"
-            isHorizontalScrollBarEnabled = false
+            isScrollbarFadingEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(12))
+            scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET
             addView(row)
+            if (departure != null) {
+                val start = entries.indexOfFirst { (day, entry) -> day.date > firstDate || entry.hour >= departure }
+                // Keep a glimpse of the preceding hour. Earlier forecasts remain reachable.
+                val index = if (start < 0) entries.lastIndex else start
+                if (index > 0) post {
+                    val first = row.getChildAt(index)
+                    scrollTo(first.left - row.getChildAt(index - 1).width * 2 / 5, 0)
+                }
+            }
         }
     }
 
-    private fun hourCell(day: DayForecast, e: HourEntry, now: Boolean, tomorrow: Boolean, firstTomorrow: Boolean): LinearLayout {
+    private fun hourCell(day: DayForecast, e: HourEntry, now: Boolean, prefix: String, dayStarts: Boolean): LinearLayout {
         val timeLabel = when {
             now -> "現在"
-            firstTomorrow -> "明日${e.hour}時"
+            dayStarts -> "$prefix${e.hour}時"
             else -> "${e.hour}時"
         }
         val cell = LinearLayout(this).apply {
@@ -2536,12 +2539,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, 0)
         })
-        val width = if (firstTomorrow || e.precipProb == null) 78 else 58
-        cell.layoutParams = LinearLayout.LayoutParams(dp((width * fontScale().coerceAtLeast(1f)).roundToInt()),
-            ViewGroup.LayoutParams.WRAP_CONTENT)
+        // Keep normal columns tight. A date boundary or a long amount can grow naturally.
+        cell.minimumWidth = dp((58 * fontScale().coerceAtLeast(1f)).roundToInt())
+        cell.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
         cell.isFocusable = true
         cell.contentDescription = buildString {
-            if (tomorrow && !firstTomorrow) append("明日")
+            if (!dayStarts) append(prefix)
             append(timeLabel)
             append("、").append(if (e.weatherCode >= 0) weatherWordForCode(e.weatherCode) else "天気は未取得")
             if (e.temp.isFinite()) append("、気温").append(fmt(e.temp)).append("度")
@@ -2553,14 +2558,14 @@ class MainActivity : Activity() {
         return cell
     }
 
-    /**
-     * A strip cell's precipitation: probability first (the primary
-     * source's shape). The backup source carries amounts only, so a
-     * wet hour falls back to its amount and a dry one to 0 mm —
-     * never an invented percentage.
-     */
+    // Do not put "0%" under a rain icon when the amount itself triggers the umbrella rule.
+    // The expanded table keeps both original measurements.
+    private fun stripProbability(e: HourEntry) = e.precipProb?.takeIf {
+        it in 0..100 && !(it < 30 && e.precip.isFinite() && e.precip >= 0.1)
+    }
+
     private fun precipCellText(e: HourEntry): String {
-        e.precipProb?.takeIf { it in 0..100 }?.let { return "$it%" }
+        stripProbability(e)?.let { return "$it%" }
         val p = e.precip
         return when {
             !p.isFinite() -> "—"
@@ -2571,7 +2576,7 @@ class MainActivity : Activity() {
     }
 
     private fun precipDescription(e: HourEntry): String {
-        e.precipProb?.takeIf { it in 0..100 }?.let { return "確率$it%" }
+        stripProbability(e)?.let { return "確率$it%" }
         val p = e.precip
         return when {
             !p.isFinite() -> "は未取得"
@@ -2699,16 +2704,25 @@ class MainActivity : Activity() {
         // ---- 1時間ごとの予報 (v0.1.47): synced with selected day when tomorrow is chosen ----
         val tomorrowSelected = days.selected == todayTokyo().plusDays(1)
         val selectedDayHours = if (tomorrowSelected) {
-            f.day(days.selected.toString())?.let { d ->
-                d.hours.sortedBy { it.hour }.map { d to it }
-            }.orEmpty()
+            val calendarDays = if (crossesMidnight) 0..1 else 0..0
+            calendarDays.flatMap { offset ->
+                f.day(days.selected.plusDays(offset.toLong()).toString())?.let { d ->
+                    d.hours.filter { offset == 0 || it.hour <= outing.end }.sortedBy { it.hour }.map { d to it }
+                }.orEmpty()
+            }
         } else emptyList()
-        val stripHours = if (selectedDayHours.isNotEmpty()) selectedDayHours else upcomingHours(f)
-        val stripTitle = if (selectedDayHours.isNotEmpty()) "明日の時間別予報" else "これからの予報"
+        val stripHours = if (tomorrowSelected) selectedDayHours else upcomingHours(f)
+        val stripTitle = if (tomorrowSelected) "明日の時間別予報" else "これからの予報"
         if (stripHours.isNotEmpty()) {
             val stripCard = paperSection(0).apply { background = null }
-            stripCard.addView(sectionHeading(IconKind.CLOCK, stripTitle))
-            stripCard.addView(hourlyStrip(stripHours, showNow = selectedDayHours.isEmpty()))
+            val stripHeading = sectionHeading(IconKind.CLOCK, stripTitle)
+            if (tomorrowSelected) stripHeading.addView(TextView(this).apply {
+                text = if (fontScale() >= 1.5f) "${outing.start}時発" else outing.label
+                textSize = 13f
+                setTextColor(sub)
+            })
+            stripCard.addView(stripHeading)
+            stripCard.addView(hourlyStrip(stripHours, outing.start.takeIf { tomorrowSelected }))
             col.addView(stripCard)
         }
 
@@ -2781,7 +2795,8 @@ class MainActivity : Activity() {
         // ---- 体感温度と降水カード (v0.1.47): the day's shape — feel line +
         // rain bars — as its own block, out of the hero card ----
         val rainCard = paperSection(12)
-        rainCard.addView(sectionHeading(IconKind.CLOUD_RAIN, "体感温度と降水"))
+        val selectedLabel = if (days.selected < todayTokyo()) "帰宅まで" else dayWord(days.selected)
+        rainCard.addView(sectionHeading(IconKind.CLOUD_RAIN, "${selectedLabel}の体感温度と降水"))
         rainCard.addView(TextView(this).apply {
             text = series.legend(largeType = fontScale() >= 1.3f)
             textSize = 13f; setTextColor(sub)
@@ -2858,6 +2873,7 @@ class MainActivity : Activity() {
             wrap.addView(heroCard)
             val card = paperSection(8)
             card.setPadding(dp(12), dp(8), dp(12), dp(8))
+            card.addView(sectionHeading(null, "${selectedLabel}の時間別予報"))
             addHourlyForecast(card, today, detailHourRange)
             // The pressure card already reports the largest significant change.
             if (pres.dropMeasured && pres.maxDrop6h < 1.5) {
@@ -2887,8 +2903,9 @@ class MainActivity : Activity() {
         // (docs/FEATURE_v0.1.52.md). ----
         val explainFacts = detailFacts(days.selected, today, advice, pres)
         val knownAi = aiBackend.knownStatus()
-        if (aiBackend.cachedExplanation(explainFacts) != null ||
-            (knownAi != OnDeviceStatus.UNAVAILABLE && knownAi != OnDeviceStatus.NEEDS_DOWNLOAD)
+        if (advice.clothing != null && !advice.clothingPartial && !advice.finished &&
+            (aiBackend.cachedExplanation(explainFacts) != null ||
+                (knownAi != OnDeviceStatus.UNAVAILABLE && knownAi != OnDeviceStatus.NEEDS_DOWNLOAD))
         ) {
             val explainCard = aiExplainCard()
             col.addView(explainCard.root)
@@ -3264,14 +3281,12 @@ class MainActivity : Activity() {
             setTextColor(ink)
             useMincho()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener { row.performClick() }
         }
         val valueView = TextView(this).apply {
             text = value
             textSize = 14f
             setTextColor(sub)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener { row.performClick() }
         }
         if (stacked) {
             val textCol = LinearLayout(this).apply {
@@ -3294,7 +3309,6 @@ class MainActivity : Activity() {
             setTextColor(sub)
             setPadding(dp(6), 0, 0, 0)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener { row.performClick() }
         })
         card.addView(row)
         return card
@@ -3336,10 +3350,10 @@ class MainActivity : Activity() {
         })
 
         val sensValues = listOf(0, 1, 2)
-        col.addView(settingsSectionCard("気圧の感度", IconKind.PRESSURE_FALL, "敏感なら小さな低下も表示") {
+        col.addView(settingsSectionCard("気圧の注意", IconKind.PRESSURE_FALL, "多めなら小さな低下も表示") {
             addView(segmentedControl(
-                listOf("弱い", "ふつう", "敏感"),
-                sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の感度"
+                listOf("少なめ", "ふつう", "多め"),
+                sensValues.indexOf(sensitivity()).coerceAtLeast(0), "気圧の注意"
             ) { i ->
                 prefs.edit().putInt("sens", sensValues[i]).apply()
                 TenkiWidgetProvider.requestUpdate(this@MainActivity)
@@ -3360,7 +3374,7 @@ class MainActivity : Activity() {
             })
         })
 
-        col.addView(settingsActionRow(IconKind.TEE, "服を選ぶ", "色と柄", tag = "dress-up") {
+        col.addView(settingsActionRow(IconKind.TEE, "人物の着せ替え", "色と柄", tag = "dress-up") {
             openDressUp()
         })
 
@@ -3744,7 +3758,7 @@ class MainActivity : Activity() {
                 text = label
                 textSize = 16f
                 gravity = Gravity.CENTER
-                contentDescription = label
+                contentDescription = if (group != null) "$group、$label" else label
                 isClickable = true
                 isFocusable = true
                 minHeight = dp(48)
