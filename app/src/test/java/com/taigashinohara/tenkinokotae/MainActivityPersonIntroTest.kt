@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * 「今日の人」の紹介画面 (v0.1.50): ホームの人物タップで開き、
- * 「ホームにもどる」で戻れること。そして実レンダリングを
+ * ホームタブで戻れること。そして実レンダリングを
  * build/outputs/roborazzi/person_intro_actual.png に残す
  * （ゴールデンは Mac 側の記録に委ねるため、ここでは比較しない）。
  */
@@ -64,7 +64,7 @@ class MainActivityPersonIntroTest {
             "intro should show the day's whole figure",
             ScreenshotSupport.findByContentDescription(decor, "外出時の服装と持ち物")
         )
-        assertNotNull(ScreenshotSupport.findByText(decor, "天気に合わせて、服装や表情が変わります"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "人物の着せ替え"))
         val dress = decor.findViewWithTag<android.view.View>("dress-up")
         assertTrue(dress.performClick())
         shadowOf(Looper.getMainLooper()).idle()
@@ -75,7 +75,7 @@ class MainActivityPersonIntroTest {
         ScreenshotSupport.findByText(sheet, "閉じる")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(ScreenshotSupport.allViews(decor).filterIsInstance<PersonView>().single().spec.top == DressTop.SAGE)
-        val back = ScreenshotSupport.findByText(decor, "ホームにもどる")
+        val back = ScreenshotSupport.findByContentDescription(decor, "ホーム")
         assertNotNull("intro should offer a way back", back)
         back!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()

@@ -128,4 +128,9 @@ class HitokotoTest {
         assertNull(HitokotoValidator.clean("雨の心配はなさそうです", facts))
         assertNull(HitokotoValidator.clean("過ごしやすい一日です", facts.copy(feelMinC = null, feelMaxC = null)))
     }
+
+    @Test fun rejectsExaggeratedRainEvenWhenTheHourIsKnown() {
+        assertNull(HitokotoValidator.clean("17時は強い雨が降るので必ず傘を。", facts))
+        assertNull(HitokotoValidator.clean("17時ごろは雨が強まるでしょう。", facts))
+    }
 }

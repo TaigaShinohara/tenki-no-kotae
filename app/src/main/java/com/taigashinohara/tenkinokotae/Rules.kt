@@ -165,7 +165,7 @@ object Rules {
 
     enum class UmbrellaLevel { NEED, FOLDING, NONE }
 
-    data class Umbrella(val level: UmbrellaLevel, val title: String, val note: String)
+    data class Umbrella(val level: UmbrellaLevel, val title: String, val note: String, val lightRain: Boolean = false)
 
     fun umbrella(day: DayForecast): Umbrella {
         // 窓（7〜18時）は実在する時間だけを使う。窓が1件も無い日
@@ -176,16 +176,24 @@ object Rules {
         return umbrella(window)
     }
 
-    fun umbrella(window: List<HourEntry>): Umbrella {
+    private val lightRainCodes = setOf(0, 1, 2, 3, 45, 48, 51, 53, 61, 80)
+
+    fun umbrella(window: List<HourEntry>, expectedHours: Int = window.size): Umbrella {
         // 「雨が降る時間」は降水量ベースで数える（確率だけで2時間以上と数えない）
         val rainy = window.filter { it.precip >= 0.1 }
         val probMax = window.maxOfOrNull { it.precipProb ?: 0 } ?: 0
         val precipMax = window.map { it.precip }.filter { it.isFinite() }.maxOrNull() ?: 0.0
-        // 降水確率が1件も提供されないデータ源（予備源 MET Norway）では、
-        // 確率を使わず降水量だけで判定する。確率がある場合は従来どおり。
+        // 最小の雨量だけが複数の枠に出ても、低確率で合計1mm未満なら折りたたみで備える。
+        // 欠測・強風・雪・雷雨などをこの例外で軽く扱わない。
+        val lightRain = window.size == expectedHours && rainy.isNotEmpty() && precipMax <= 0.1 &&
+            window.all { (it.precipProb ?: -1) in 0..29 && it.precip.isFinite() && it.precip >= 0.0 } &&
+            window.sumOf { Math.round(it.precip * 1000) } < 1000L &&
+            rainy.all { it.wind < PersonMood.WIND_MS && it.weatherCode in lightRainCodes }
+        // 降水確率がない予備源では、従来どおり降水量だけで判定する。
         val hasProb = window.any { it.precipProb != null }
         val level = if (hasProb) {
             when {
+                lightRain -> UmbrellaLevel.FOLDING
                 probMax >= 50 || precipMax >= 1.0 || rainy.size >= 2 -> UmbrellaLevel.NEED
                 probMax >= 30 || precipMax >= 0.1 || rainy.size == 1 -> UmbrellaLevel.FOLDING
                 else -> UmbrellaLevel.NONE
@@ -210,7 +218,7 @@ object Rules {
             UmbrellaLevel.FOLDING -> "折りたたみでOK"
             UmbrellaLevel.NONE -> "傘はいらない"
         }
-        return Umbrella(level, title, note)
+        return Umbrella(level, title, note, lightRain)
     }
 
     // ---------- 日焼け止め ----------

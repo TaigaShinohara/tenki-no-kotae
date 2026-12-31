@@ -214,7 +214,7 @@ class DressUpTest {
     }
 
     private fun previewOf(root: android.view.View) = ScreenshotSupport.allViews(root)
-        .filterIsInstance<PersonView>().single { it.contentDescription == "ホームの今日の人のプレビュー" }
+        .filterIsInstance<PersonView>().single { it.contentDescription == "着せ替えのプレビュー" }
 
     @Test fun dressUpIsAccessibleBeforeTheFirstForecastArrives() {
         app.getSharedPreferences("tenki_prefs", 0).edit().putString("city", "大阪").commit()
@@ -225,7 +225,7 @@ class DressUpTest {
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
         controller.start().resume().visible()
-        ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
+        decor.findViewWithTag<android.view.View>("dress-up").performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         shadowOf(Looper.getMainLooper()).idle()
         val decorDialog = dialog.window!!.decorView
@@ -258,7 +258,7 @@ class DressUpTest {
         ScreenshotSupport.findByText(decorDialog, "閉じる")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(dialog.isShowing)
-        assertTrue(ScreenshotSupport.findByText(decor, "服を選ぶ")!!.isShown)
+        assertTrue(ScreenshotSupport.findByText(decor, "人物の着せ替え")!!.isShown)
     }
 
     @Test fun settingsSelectionSurvivesRelaunchAndUpdatesTheWidget() {
@@ -283,7 +283,7 @@ class DressUpTest {
         val initial = widgetImage()
         val decor = activity.window.decorView
         ScreenshotSupport.findByContentDescription(decor, "設定")!!.performClick()
-        ScreenshotSupport.findByText(decor, "服を選ぶ")!!.performClick()
+        decor.findViewWithTag<android.view.View>("dress-up").performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         val dialogViews = ScreenshotSupport.allViews(dialog.window!!.decorView)
         val preview = previewOf(dialog.window!!.decorView)

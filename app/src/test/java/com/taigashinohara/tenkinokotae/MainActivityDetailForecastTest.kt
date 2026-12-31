@@ -100,7 +100,7 @@ class MainActivityDetailForecastTest {
     fun hourlyStripStartsNowAndRunsIntoTomorrow() {
         val decor = launchDetail()
         assertNotNull(ScreenshotSupport.findByText(decor, "これからの予報"))
-        assertNotNull(ScreenshotSupport.findByText(decor, "体感温度と降水"))
+        assertNotNull(ScreenshotSupport.findByText(decor, "今日の体感温度と降水"))
         assertNotNull(
             "the strip opens at the current hour",
             ScreenshotSupport.findByText(decor, "現在")

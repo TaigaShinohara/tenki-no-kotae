@@ -23,41 +23,29 @@ class AiExplainTest {
             rain = "17時ごろに雨の可能性", pressureWord = "低め", uvWord = "ふつう"
         ),
         clothingWord = "長袖シャツ ＋ 薄手カーディガン（長袖＋羽織りで）",
-        umbrellaWord = "傘がいる（17時ごろに雨の可能性）",
-        sunscreenWord = "日焼け止めは塗ると安心",
-        rainTimeline = "7時ごろから17時ごろまで雨の時間帯。11時ごろがいちばん強く、雨量は1時間に約2.5ミリ",
         feelTimeline = "朝は約9℃、昼は約14℃、夜は約10℃の体感",
-        pressureDetail = "状態は「下がり気味」。6時間で最大4.2hPaの低下（7〜13時に低下）。最低気圧は約1005hPa",
         diffDetail = "昨日の同じ時間帯より体感が平均で約4℃低い"
     )
 
     private val goodText =
-        "昨日より体感が下がるのは、昼になっても空気の温まり方が弱く、朝の冷たさが長く残るためです。" +
-            "体感は朝の約9℃から昼の約14℃までしか上がらないので、長袖に薄手の羽織りを重ねる今の答えがちょうど合います。" +
-            "雨は7時ごろから17時ごろまで続く見込みで、11時ごろがいちばん強くなります。" +
-            "出かける前に傘を用意し、強まる時間帯は外を歩く用事をずらすと安心です。" +
-            "気圧は下がり気味で、頭が重く感じられるかもしれません。無理のない予定で過ごしてください。"
+        "体感は朝の約9℃から昼の約14℃まで上がります。朝の冷え込みには薄手の羽織りを重ね、昼間は脱いで調節できます。"
 
     @Test
-    fun prompt_carriesTheWidenedFacts() {
+    fun prompt_onlyExplainsTheOutfit() {
         val prompt = ExplainPrompt.build(facts)
         assertTrue(prompt.contains("ぐっと寒い"))
         assertTrue(prompt.contains("長袖シャツ"))
-        assertTrue(prompt.contains("傘がいる"))
-        assertTrue(prompt.contains("2.5ミリ"))
-        assertTrue(prompt.contains("1005hPa"))
         assertTrue(prompt.contains("約4℃低い"))
-        // The guardrails travel with the prompt.
-        assertTrue(prompt.contains("確率の言い方だけ"))
+        assertTrue(!prompt.contains("17時"))
         assertTrue(prompt.contains("作らない"))
         assertTrue(prompt.contains("医療の助言はしない"))
-        assertTrue(prompt.contains("200字から350字"))
+        assertTrue(prompt.contains("60〜100字"))
     }
 
     @Test
     fun prompt_omitsMissingPieces() {
         val bare = facts.copy(
-            clothingWord = null, umbrellaWord = null, sunscreenWord = null,
+            clothingWord = null,
             feelTimeline = null, diffDetail = null
         )
         val prompt = ExplainPrompt.build(bare)
@@ -75,15 +63,7 @@ class AiExplainTest {
 
     @Test
     fun clean_stripsMarkdownDressing() {
-        val raw = "```\n" +
-            "・朝の空気は冷たく、昼も体感は上がりにくい一日です。\n" +
-            "・雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。無理のない予定で過ごしてください。\n" +
-            "```"
-        assertEquals(
-            "朝の空気は冷たく、昼も体感は上がりにくい一日です。" +
-                "雨の時間帯は出かける前に傘の用意を。気圧は下がり気味で、頭が重く感じられるかもしれません。無理のない予定で過ごしてください。",
-            ExplainValidator.clean(raw, facts)
-        )
+        assertEquals(goodText, ExplainValidator.clean("```\n・$goodText\n```", facts))
     }
 
     @Test
@@ -113,17 +93,18 @@ class AiExplainTest {
         assertNull(ExplainValidator.clean(goodText + "夜には25℃まで上がります。", facts))
     }
 
-    @Test
-    fun clean_acceptsFactNumbers() {
-        // Every digit of the good text comes from the facts; the
-        // pressure's decimal (4.2) and floor (1005) are facts too.
-        val withPressure = goodText + "気圧は6時間で最大4.2hPa下がり、最低は約1005hPaです。"
-        assertEquals(withPressure, ExplainValidator.clean(withPressure, facts))
+    @Test fun rejectsUnsupportedTimingIntensityAndSignEvenWithKnownDigits() {
+        for (claim in listOf("朝は-9℃です。", "14時は雨です。", "必ず傘を。", "雨が強くなります。", "約0.1ミリです。", "朝は９度です。")) {
+            assertNull(claim, ExplainValidator.clean(goodText + claim, facts))
+        }
+        val cold = facts.copy(feelTimeline = "朝は約-2℃、昼は約4℃の体感")
+        assertEquals(goodText.replace("9℃", "-2℃").replace("14℃", "4℃"),
+            ExplainValidator.clean(goodText.replace("9℃", "-2℃").replace("14℃", "4℃"), cold))
     }
 
     @Test
     fun cacheKey_differsByFacts() {
-        assertTrue(facts.cacheKey() != facts.copy(rainTimeline = "雨の時間帯はない（雨の予報はない）").cacheKey())
+        assertTrue(facts.cacheKey() != facts.copy(feelTimeline = null).cacheKey())
         assertEquals(facts.cacheKey(), facts.copy().cacheKey())
     }
 
@@ -132,38 +113,8 @@ class AiExplainTest {
     private fun hour(h: Int, precip: Double = 0.0, prob: Int? = null, apparent: Double = 10.0) =
         HourEntry(h, apparent, apparent, prob, precip, 0, 1013.0, 2.0, 50, 0.0)
 
-    @Test
-    fun rainTimeline_noRain() {
-        val hours = (0..23).map { hour(it, prob = 10) }
-        assertEquals("雨の時間帯はない（雨の予報はない）", DetailTimelines.rainTimeline(hours))
-    }
-
-    @Test
-    fun rainTimeline_spanAndAmountPeak() {
-        val hours = (0..23).map { h ->
-            when (h) {
-                in 7..17 -> hour(h, precip = if (h == 11) 2.5 else 0.5, prob = 60)
-                else -> hour(h, prob = 10)
-            }
-        }
-        val text = DetailTimelines.rainTimeline(hours)
-        assertTrue(text.contains("7時ごろから17時ごろまで雨の時間帯"))
-        assertTrue(text.contains("11時ごろがいちばん強く"))
-        assertTrue(text.contains("約2.5ミリ"))
-    }
-
-    @Test
-    fun rainTimeline_probabilityOnlyPeak() {
-        val hours = (0..23).map { h ->
-            when (h) {
-                14 -> hour(h, prob = 40)
-                15 -> hour(h, prob = 70)
-                else -> hour(h, prob = 10)
-            }
-        }
-        val text = DetailTimelines.rainTimeline(hours)
-        assertTrue(text.contains("14時ごろから15時ごろまで雨の時間帯"))
-        assertTrue(text.contains("15時ごろがピークで、降水確率は70%"))
+    @Test fun doesNotReverseEveningAndNextMorning() {
+        assertNull(DetailTimelines.feelTimeline(listOf(hour(20), hour(6))))
     }
 
     @Test

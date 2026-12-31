@@ -49,11 +49,30 @@ class OutingAdviceTest {
         assertEquals(Rules.UmbrellaLevel.NONE, early.umbrella?.level)
     }
 
+    @Test fun repeatedMinimalAmountsAtLowProbabilitySuggestPackingAFoldingUmbrella() {
+        fun morning(change: (HourEntry) -> HourEntry = { it }) = outingAdvice(Forecast(listOf(day {
+            if (it.hour in 8..9) change(it.copy(weatherCode = 51, precip = 0.1, precipProb = if (it.hour == 8) 0 else 2))
+            else it
+        })), date)
+        val answer = morning().umbrella!!
+        assertEquals(Rules.UmbrellaLevel.FOLDING, answer.level)
+        assertEquals("8〜9時ごろ小雨かも", answer.note)
+        val trace = morning().decisionEntries.filter { it.precip > 0 }
+        assertEquals(Rules.UmbrellaLevel.NEED, Rules.umbrella(trace, expectedHours = 3).level)
+        assertEquals(Rules.UmbrellaLevel.NEED, Rules.umbrella(List(10) { trace.first().copy(hour = it) }).level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(precipProb = 50) }.umbrella?.level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(precip = 0.6) }.umbrella?.level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(weatherCode = 71) }.umbrella?.level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(weatherCode = 95) }.umbrella?.level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(wind = 10.0) }.umbrella?.level)
+        assertEquals(Rules.UmbrellaLevel.NEED, morning { it.copy(precipProb = null) }.umbrella?.level)
+    }
+
     @Test fun dryReturnDoesNotPromiseThatTheEntireOutingIsDry() {
         val forecast = Forecast(listOf(day { if (it.hour == 19) it.copy(precip = 1.3) else it }))
         val advice = outingAdvice(forecast, date)
         assertEquals(Rules.UmbrellaLevel.NEED, advice.umbrella?.level)
-        assertEquals("22時の帰宅ごろは雨の心配は小さめ", advice.returnContrast)
+        assertEquals("22時の帰りは雨の心配少なめ", advice.returnContrast)
     }
 
     @Test fun activeOutingUsesRainBetweenNowAndReturnEvenWhenTheFinalHoursAreDry() {

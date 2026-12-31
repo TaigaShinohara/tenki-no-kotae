@@ -114,16 +114,16 @@ object HitokotoPrompt {
             "不明"
         }
         return """
-            あなたは天気アプリの案内役です。下の「今日の情報」だけを使って、読み手への短いひとことを書いてください。
+            あなたは天気アプリの案内役です。下の「外出の情報」だけを使って、読み手への短いひとことを書いてください。
 
             条件:
             - 日本語で、40字以内の1文だけ。改行・引用符・前置きは付けない。
             - 情報にない数値・時刻・事実を作らない。
             - 病気の名前、体の不調、薬の話はしない。体調の良し悪しを断定しない。
-            - 服装・傘・日焼け止めの結論はアプリが別に出すので繰り返さず、今日の空気感や過ごし方の雰囲気を伝える。
+            - 服装・傘・日焼け止めの結論はアプリが別に出すので繰り返さず、その日の空気感や過ごし方の雰囲気を伝える。
             - 「アプリの答え」と食い違うことを書かない。寒い日や暑い日を「過ごしやすい」「快適」と言わない。
 
-            今日の情報:
+            外出の情報:
             - アプリの答え: ${f.answer.ifEmpty { "不明" }}
             - 対象: ${f.dayWord}（比べる相手は${f.baseWord}）
             - ${f.baseWord}との体感の差: ${f.diffWord}
@@ -158,6 +158,7 @@ object HitokotoValidator {
         if (text.length > MAX_CHARS) return null
         if (AI_FORBIDDEN_WORDS.any { text.contains(it) }) return null
         if (contradictsFeel(text, facts, wholeDay = true)) return null
+        if (Regex("必ず|絶対|大雨|豪雨|強い雨|雨.{0,6}強|土砂降り|ミリ|mm").containsMatchIn(text)) return null
         val allowed = facts.allowedNumbers()
         val invented = Regex("\\d+").findAll(text)
             .mapNotNull { it.value.toIntOrNull() }
